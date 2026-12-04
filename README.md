@@ -9,7 +9,7 @@ In Claude Code:
 /plugin install koati@koati
 ```
 
-Then sign in to Koati when Claude asks. Ask it to "go through Koati", or run the routine on a schedule.
+Then sign in to Koati when Claude asks. Ask it to "go through Koati", or run the routine on a schedule. Or ask it to "stand by for Koati cards": the chat waits, and a card you leave it starts there right away.
 
 Nothing here does anything Koati's connector doesn't already do. The plugin holds three things: the server's address, the routine (word for word the same as Koati's own, at `/assistant/skill.md`), and hooks that tell the card where Claude has got to.
 

@@ -110,6 +110,9 @@ func (*Status) Run(ctx context.Context, c *console.Console) error {
 		c.Warn("Claude Code isn't on this computer's PATH.")
 	} else {
 		c.Info("Claude Code found.")
+		if !signedInToClaude(ctx) {
+			c.Warn(SignedOut + " Run `claude auth login` in a terminal.")
+		}
 	}
 
 	settings, err := Load()

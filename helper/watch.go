@@ -18,6 +18,15 @@ import (
 // RunLimit is the longest one card's run may take before it's stopped.
 const RunLimit = 45 * time.Minute
 
+// A run that fails sooner than this may be a sign-in that ran out.
+const quickFailure = 60 * time.Second
+
+// While signed out, look for a working sign-in this often, not every check.
+const signInEvery = 60 * time.Second
+
+// SignedOut is the line Koati shows while Claude Code needs signing in again.
+const SignedOut = "Sign in to Claude Code again."
+
 // Check is what the helper tells Koati each time it looks.
 type Check struct {
 	Device    string    `json:"device"`
@@ -46,9 +55,11 @@ type Answer struct {
 // Koati, start Claude when Koati says so, one run at a time.
 type Watch struct{}
 
-func (*Watch) Name() string        { return "watch" }
-func (*Watch) Description() string { return "Check in with Koati and start Claude when a card is waiting" }
-func (*Watch) LongRunning() bool   { return true }
+func (*Watch) Name() string { return "watch" }
+func (*Watch) Description() string {
+	return "Check in with Koati and start Claude when a card is waiting"
+}
+func (*Watch) LongRunning() bool { return true }
 
 func (*Watch) Run(ctx context.Context, c *console.Console) error {
 	settings, err := Load()
@@ -72,6 +83,8 @@ func (*Watch) Run(ctx context.Context, c *console.Console) error {
 	var started time.Time
 	var finished *Finished
 	every := 5 * time.Second
+	signedIn := signedInToClaude(ctx)
+	lookedAt := time.Now()
 
 	for {
 		state, detail := "ready", ""
@@ -83,13 +96,24 @@ func (*Watch) Run(ctx context.Context, c *console.Console) error {
 				finished = &Finished{OK: ok, Seconds: int(time.Since(started).Seconds())}
 				say("claude finished: ok=%t after %ds", ok, finished.Seconds)
 				running = nil
+				if !ok && time.Since(started) < quickFailure {
+					signedIn, lookedAt = signedInToClaude(ctx), time.Now()
+				}
 			default:
 				state = "working"
 				detail = "Claude is working, " + time.Since(started).Round(time.Minute).String()
 			}
 		}
+		if running == nil && !signedIn && time.Since(lookedAt) >= signInEvery {
+			signedIn, lookedAt = signedInToClaude(ctx), time.Now()
+			if signedIn {
+				say("claude is signed in again")
+			}
+		}
 		if running == nil && !hasClaude(ctx) {
 			state, detail = "missing", "Claude Code isn't installed on this computer, or isn't on its PATH"
+		} else if running == nil && !signedIn {
+			state, detail = "signed_out", SignedOut
 		}
 
 		answer, err := check(ctx, settings, Check{
@@ -159,6 +183,13 @@ func hasClaude(ctx context.Context) bool {
 		return false
 	}
 	return result.Successful()
+}
+
+// signedInToClaude asks Claude Code itself: `claude auth status` fails when
+// no sign-in works, including one that ran out.
+func signedInToClaude(ctx context.Context) bool {
+	result, err := process.Timeout(30*time.Second).Quietly().Run(ctx, loginShell(), "-l", "-c", "claude auth status >/dev/null 2>&1")
+	return err == nil && result != nil && result.Successful()
 }
 
 // startClaude runs `claude -p` with Koati's prompt in ~/Koati. The prompt goes

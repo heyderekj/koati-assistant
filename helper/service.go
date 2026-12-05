@@ -30,9 +30,6 @@ func (*Install) Name() string        { return "install" }
 func (*Install) Description() string { return "Start the helper now and each time you log in" }
 
 func (*Install) Run(ctx context.Context, c *console.Console) error {
-	if runtime.GOOS != "darwin" {
-		return errors.New("install sets up a macOS background service; on Linux, run `koati-helper watch` from your own service manager for now")
-	}
 	if _, err := Load(); err != nil {
 		return err
 	}
@@ -41,6 +38,13 @@ func (*Install) Run(ctx context.Context, c *console.Console) error {
 		return err
 	}
 	program, _ = filepath.EvalSymlinks(program)
+	switch runtime.GOOS {
+	case "darwin":
+	case "linux":
+		return installLinux(ctx, c, program)
+	default:
+		return errors.New("the Koati helper runs on a Mac or Linux for now")
+	}
 
 	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -81,9 +85,15 @@ func (*Uninstall) Name() string        { return "uninstall" }
 func (*Uninstall) Description() string { return "Stop the helper and don't start it at login" }
 
 func (*Uninstall) Run(ctx context.Context, c *console.Console) error {
-	_, _ = process.Quietly().Run(ctx, "launchctl", "bootout", domain()+"/"+Label)
-	if err := os.Remove(plistPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	if runtime.GOOS == "linux" {
+		if err := uninstallLinux(ctx); err != nil {
+			return err
+		}
+	} else {
+		_, _ = process.Quietly().Run(ctx, "launchctl", "bootout", domain()+"/"+Label)
+		if err := os.Remove(plistPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
 	c.Success("Koati's helper is stopped and won't start at login. Its key stays in " + filepath.Join(Home(), "helper.env") + " until you remove it.")
 	return nil
@@ -96,6 +106,14 @@ func (*Status) Name() string        { return "status" }
 func (*Status) Description() string { return "Say whether the helper is running and can reach Koati" }
 
 func (*Status) Run(ctx context.Context, c *console.Console) error {
+	if runtime.GOOS == "linux" {
+		if runningOnLinux(ctx) {
+			c.Success("Running in the background.")
+		} else {
+			c.Warn("Not running as a background service.")
+		}
+		return statusRest(ctx, c)
+	}
 	result, _ := process.Run(ctx, "launchctl", "print", domain()+"/"+Label)
 	switch {
 	case result != nil && result.Successful() && strings.Contains(result.Output, "state = running"):
@@ -105,7 +123,11 @@ func (*Status) Run(ctx context.Context, c *console.Console) error {
 	default:
 		c.Warn("Not installed as a background service.")
 	}
+	return statusRest(ctx, c)
+}
 
+// statusRest is the part of status that's the same on a Mac and Linux.
+func statusRest(ctx context.Context, c *console.Console) error {
 	if !hasClaude(ctx) {
 		c.Warn("Claude Code isn't on this computer's PATH.")
 	} else {

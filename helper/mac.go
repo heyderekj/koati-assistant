@@ -11,9 +11,9 @@ import (
 	"go.laravel.com/process"
 )
 
-// The Koati app icon (the plain K on paper, drawn for small sizes), so the
-// Mac shows Koati, not a blank program, in Login Items and its notices.
-// Drawn by icon/render.cjs from koati's public/favicon.svg.
+// The Koati app icon, so the Mac shows Koati, not a blank program, in Login
+// Items and its notices: the woven K on linen from 128 px up, the plain K
+// (drawn for small sizes) below. Drawn by icon/render.mjs from koati's tiles.
 //
 //go:embed icon/AppIcon.icns
 var appIcon []byte

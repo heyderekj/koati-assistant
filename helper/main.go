@@ -9,6 +9,9 @@
 package main
 
 import (
+	"os"
+	"os/user"
+
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
 )
@@ -17,6 +20,15 @@ import (
 var Version = "dev"
 
 func main() {
+	// A background service can start with no USER or LOGNAME, and Claude Code
+	// then can't find its sign-in in the keychain and says it's signed out.
+	if me, err := user.Current(); err == nil {
+		for _, name := range []string{"USER", "LOGNAME"} {
+			if os.Getenv(name) == "" {
+				_ = os.Setenv(name, me.Username)
+			}
+		}
+	}
 	laravel.Run(laravel.Options{
 		// Its own settings, never a .env: run from inside a Laravel project,
 		// Laravel Go would read that project's .env and ask for its database.

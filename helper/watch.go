@@ -194,8 +194,16 @@ func loginShell() string {
 	return "/bin/zsh"
 }
 
+// withPath puts the places Claude Code installs itself ahead of the login
+// shell's PATH. A background service gets a login shell, which reads
+// .zprofile but not .zshrc, and Claude's own installer adds ~/.local/bin in
+// .zshrc: without this, launchd's helper said Claude was missing.
+func withPath(script string) string {
+	return `export PATH="$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin:$PATH"; ` + script
+}
+
 func hasClaude(ctx context.Context) bool {
-	result, err := process.Timeout(20*time.Second).Quietly().Run(ctx, loginShell(), "-l", "-c", "command -v claude")
+	result, err := process.Timeout(20*time.Second).Quietly().Run(ctx, loginShell(), "-l", "-c", withPath("command -v claude"))
 	if err != nil || result == nil {
 		return false
 	}
@@ -205,7 +213,7 @@ func hasClaude(ctx context.Context) bool {
 // signedInToClaude asks Claude Code itself: `claude auth status` fails when
 // no sign-in works, including one that ran out.
 func signedInToClaude(ctx context.Context) bool {
-	result, err := process.Timeout(30*time.Second).Quietly().Run(ctx, loginShell(), "-l", "-c", "claude auth status >/dev/null 2>&1")
+	result, err := process.Timeout(30*time.Second).Quietly().Run(ctx, loginShell(), "-l", "-c", withPath("claude auth status >/dev/null 2>&1"))
 	return err == nil && result != nil && result.Successful()
 }
 
@@ -221,7 +229,7 @@ func startClaude(ctx context.Context, prompt string, log io.Writer) (*process.Ru
 		Env("KOATI_PROMPT", prompt).
 		Stdout(log).
 		Stderr(log).
-		Start(ctx, loginShell(), "-l", "-c", `exec claude -p "$KOATI_PROMPT" --permission-mode auto`)
+		Start(ctx, loginShell(), "-l", "-c", withPath(`exec claude -p "$KOATI_PROMPT" --permission-mode auto`))
 }
 
 func openLog() (*os.File, error) {

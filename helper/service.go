@@ -40,6 +40,9 @@ func (*Install) Run(ctx context.Context, c *console.Console) error {
 	program, _ = filepath.EvalSymlinks(program)
 	switch runtime.GOOS {
 	case "darwin":
+		if program, err = macBundle(ctx, program); err != nil {
+			return err
+		}
 	case "linux":
 		return installLinux(ctx, c, program)
 	default:
@@ -57,11 +60,12 @@ func (*Install) Run(ctx context.Context, c *console.Console) error {
 	<key>KeepAlive</key><true/>
 	<key>ThrottleInterval</key><integer>30</integer>
 	<key>ProcessType</key><string>Background</string>
+	<key>AssociatedBundleIdentifiers</key><string>%s</string>
 	<key>StandardOutPath</key><string>%s</string>
 	<key>StandardErrorPath</key><string>%s</string>
 </dict>
 </plist>
-`, Label, xmlEscape(program), xmlEscape(filepath.Join(Home(), "helper.log")), xmlEscape(filepath.Join(Home(), "helper.log")))
+`, Label, xmlEscape(program), Label, xmlEscape(filepath.Join(Home(), "helper.log")), xmlEscape(filepath.Join(Home(), "helper.log")))
 
 	if err := os.MkdirAll(filepath.Dir(plistPath()), 0o755); err != nil {
 		return err
@@ -92,6 +96,9 @@ func (*Uninstall) Run(ctx context.Context, c *console.Console) error {
 	} else {
 		_, _ = process.Quietly().Run(ctx, "launchctl", "bootout", domain()+"/"+Label)
 		if err := os.Remove(plistPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := os.RemoveAll(bundlePath()); err != nil {
 			return err
 		}
 	}

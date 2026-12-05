@@ -213,7 +213,7 @@ func hasClaude(ctx context.Context) bool {
 // signedInToClaude asks Claude Code itself: `claude auth status` fails when
 // no sign-in works, including one that ran out.
 func signedInToClaude(ctx context.Context) bool {
-	result, err := process.Timeout(30*time.Second).Quietly().Run(ctx, loginShell(), "-l", "-c", withPath("claude auth status >/dev/null 2>&1"))
+	result, err := process.Timeout(90*time.Second).Quietly().Run(ctx, loginShell(), "-l", "-c", withPath("claude auth status >/dev/null 2>&1"))
 	return err == nil && result != nil && result.Successful()
 }
 

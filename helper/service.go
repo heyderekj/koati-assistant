@@ -59,7 +59,7 @@ func (*Install) Run(ctx context.Context, c *console.Console) error {
 	<key>RunAtLoad</key><true/>
 	<key>KeepAlive</key><true/>
 	<key>ThrottleInterval</key><integer>30</integer>
-	<key>ProcessType</key><string>Background</string>
+	<key>ProcessType</key><string>Standard</string>
 	<key>AssociatedBundleIdentifiers</key><string>%s</string>
 	<key>StandardOutPath</key><string>%s</string>
 	<key>StandardErrorPath</key><string>%s</string>

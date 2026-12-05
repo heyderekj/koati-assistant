@@ -19,7 +19,7 @@ import (
 var appIcon []byte
 
 // BundleName is what the Mac shows beside the icon.
-const BundleName = "Koati Helper"
+const BundleName = "Koati"
 
 func bundlePath() string { return filepath.Join(Home(), BundleName+".app") }
 
@@ -29,7 +29,7 @@ func bundlePath() string { return filepath.Join(Home(), BundleName+".app") }
 func macBundle(ctx context.Context, program string) (string, error) {
 	root := bundlePath()
 	contents := filepath.Join(root, "Contents")
-	inside := filepath.Join(contents, "MacOS", "koati-helper")
+	inside := filepath.Join(contents, "MacOS", BundleName)
 	for _, dir := range []string{filepath.Dir(inside), filepath.Join(contents, "Resources")} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return "", err
@@ -42,7 +42,7 @@ func macBundle(ctx context.Context, program string) (string, error) {
 	<key>CFBundleIdentifier</key><string>%s</string>
 	<key>CFBundleName</key><string>%s</string>
 	<key>CFBundleDisplayName</key><string>%s</string>
-	<key>CFBundleExecutable</key><string>koati-helper</string>
+	<key>CFBundleExecutable</key><string>%s</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>%s</string>
@@ -51,7 +51,7 @@ func macBundle(ctx context.Context, program string) (string, error) {
 	<key>LSBackgroundOnly</key><true/>
 </dict>
 </plist>
-`, Label, BundleName, BundleName, xmlEscape(Version), xmlEscape(Version))
+`, Label, BundleName, BundleName, BundleName, xmlEscape(Version), xmlEscape(Version))
 	if err := os.WriteFile(filepath.Join(contents, "Info.plist"), []byte(info), 0o644); err != nil {
 		return "", err
 	}

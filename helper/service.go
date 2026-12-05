@@ -49,30 +49,27 @@ func (*Install) Run(ctx context.Context, c *console.Console) error {
 		return errors.New("the Koati helper runs on a Mac or Linux for now")
 	}
 
-	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>Label</key><string>%s</string>
-	<key>ProgramArguments</key>
-	<array><string>%s</string><string>watch</string></array>
-	<key>RunAtLoad</key><true/>
-	<key>KeepAlive</key><true/>
-	<key>ThrottleInterval</key><integer>30</integer>
-	<key>ProcessType</key><string>Standard</string>
-	<key>AssociatedBundleIdentifiers</key><string>%s</string>
-	<key>StandardOutPath</key><string>%s</string>
-	<key>StandardErrorPath</key><string>%s</string>
-</dict>
-</plist>
-`, Label, xmlEscape(program), Label, xmlEscape(filepath.Join(Home(), "helper.log")), xmlEscape(filepath.Join(Home(), "helper.log")))
+	// Through Koati.app first, so Login Items shows Koati with its icon. A
+	// plain launchd file still works where that's refused; it shows a bare
+	// program instead.
+	if state, err := registerMac(ctx); err == nil {
+		if state == "requires-approval" {
+			c.Warn("Switch Koati on in System Settings → General → Login Items, and the helper starts.")
+			_, _ = process.Quietly().Run(ctx, launcherPath(), "settings")
+			return nil
+		}
+		c.Success("Koati's helper is running. It starts Claude when you leave Koati a card.")
+		return nil
+	} else {
+		c.Warn("The Mac didn't take Koati as a login item (" + err.Error() + "), so the helper runs from a launchd file instead.")
+	}
 
 	if err := os.MkdirAll(filepath.Dir(plistPath()), 0o755); err != nil {
 		return err
 	}
 	// Replace one that's already there, so installing again updates it.
 	_, _ = process.Quietly().Run(ctx, "launchctl", "bootout", domain()+"/"+Label)
-	if err := os.WriteFile(plistPath(), []byte(plist), 0o644); err != nil {
+	if err := os.WriteFile(plistPath(), []byte(agentPlist("Program", program)), 0o644); err != nil {
 		return err
 	}
 	if _, err := process.EnsureSuccessful().Run(ctx, "launchctl", "bootstrap", domain(), plistPath()); err != nil {
@@ -98,7 +95,7 @@ func (*Uninstall) Run(ctx context.Context, c *console.Console) error {
 		if err := os.Remove(plistPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := os.RemoveAll(bundlePath()); err != nil {
+		if err := unregisterMac(ctx); err != nil {
 			return err
 		}
 	}
@@ -152,6 +149,29 @@ func statusRest(ctx context.Context, c *console.Console) error {
 	// No check from here: a check is what claims a card, and status must never start one.
 	c.Info("Set up for " + settings.URL + ". The log is " + filepath.Join(Home(), "helper.log") + ".")
 	return nil
+}
+
+// agentPlist is the launchd job: key is Program for a plain launchd file, or
+// BundleProgram (a path inside Koati.app) for one registered from the app.
+func agentPlist(key, program string) string {
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>%s</string>
+	<key>%s</key><string>%s</string>
+	<key>ProgramArguments</key>
+	<array><string>%s</string><string>watch</string></array>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><true/>
+	<key>ThrottleInterval</key><integer>30</integer>
+	<key>ProcessType</key><string>Standard</string>
+	<key>AssociatedBundleIdentifiers</key><string>%s</string>
+	<key>StandardOutPath</key><string>%s</string>
+	<key>StandardErrorPath</key><string>%s</string>
+</dict>
+</plist>
+`, Label, key, xmlEscape(program), BundleName, Label, xmlEscape(filepath.Join(Home(), "helper.log")), xmlEscape(filepath.Join(Home(), "helper.log")))
 }
 
 func xmlEscape(s string) string {

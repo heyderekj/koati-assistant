@@ -49,10 +49,12 @@ func (*Install) Run(ctx context.Context, c *console.Console) error {
 		return errors.New("the Koati helper runs on a Mac or Linux for now")
 	}
 
-	// Through Koati.app first, so Login Items shows Koati with its icon. A
-	// plain launchd file still works where that's refused; it shows a bare
-	// program instead.
-	if state, err := registerMac(ctx); err == nil {
+	// Through SMAppService only once the app is signed with a developer's ID
+	// (see loginItemReady). Until then a plain launchd file runs Koati.app's
+	// program, so Login Items reads "Koati", with a generic icon.
+	if !loginItemReady {
+		// Nothing to register.
+	} else if state, err := registerMac(ctx); err == nil {
 		if state == "requires-approval" {
 			c.Warn("Switch Koati on in System Settings → General → Login Items, and the helper starts.")
 			_, _ = process.Quietly().Run(ctx, launcherPath(), "settings")
@@ -69,7 +71,7 @@ func (*Install) Run(ctx context.Context, c *console.Console) error {
 	}
 	// Replace one that's already there, so installing again updates it.
 	_, _ = process.Quietly().Run(ctx, "launchctl", "bootout", domain()+"/"+Label)
-	if err := os.WriteFile(plistPath(), []byte(agentPlist("Program", program)), 0o644); err != nil {
+	if err := os.WriteFile(plistPath(), []byte(agentPlist("Program", launcherPath())), 0o644); err != nil {
 		return err
 	}
 	if _, err := process.EnsureSuccessful().Run(ctx, "launchctl", "bootstrap", domain(), plistPath()); err != nil {

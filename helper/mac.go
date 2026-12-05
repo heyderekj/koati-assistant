@@ -100,6 +100,13 @@ func macBundle(ctx context.Context, program string) (string, error) {
 	return helperPath(), nil
 }
 
+// loginItemReady turns on registering Koati.app through SMAppService, which
+// shows Koati's icon in Login Items. Off until the app is signed with
+// Testament Made's Developer ID: signed ad hoc, the Mac accepts the item but
+// then refuses to start it (Launch Constraint Violation), and the refusal
+// sticks to the item across reinstalls (tested 2026-12-05).
+const loginItemReady = false
+
 const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 // registerMac registers the job inside Koati.app as a login item and says

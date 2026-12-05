@@ -96,7 +96,7 @@ func (*Status) Name() string        { return "status" }
 func (*Status) Description() string { return "Say whether the helper is running and can reach Koati" }
 
 func (*Status) Run(ctx context.Context, c *console.Console) error {
-	result, _ := process.Quietly().Run(ctx, "launchctl", "print", domain()+"/"+Label)
+	result, _ := process.Run(ctx, "launchctl", "print", domain()+"/"+Label)
 	switch {
 	case result != nil && result.Successful() && strings.Contains(result.Output, "state = running"):
 		c.Success("Running in the background.")

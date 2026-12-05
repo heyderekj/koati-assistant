@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -72,8 +73,7 @@ func (*Watch) Run(ctx context.Context, c *console.Console) error {
 	}
 	defer log.Close()
 
-	device, _ := os.Hostname()
-	device = strings.TrimSuffix(device, ".local")
+	device := deviceName(ctx)
 	say := func(format string, args ...any) {
 		fmt.Fprintf(log, "%s %s\n", time.Now().Format(time.RFC3339), fmt.Sprintf(format, args...))
 	}
@@ -166,6 +166,23 @@ func check(ctx context.Context, settings Settings, body Check) (Answer, error) {
 		return Answer{}, fmt.Errorf("Koati answered %d", response.Status)
 	}
 	return response.JSON[Answer]()
+}
+
+// deviceName is the computer's name as its owner sees it ("Derek's MacBook
+// Pro"), not its network name ("Mac.home").
+func deviceName(ctx context.Context) string {
+	if runtime.GOOS == "darwin" {
+		if result, err := process.Run(ctx, "scutil", "--get", "ComputerName"); err == nil && result.Successful() {
+			if name := strings.TrimSpace(result.Output); name != "" {
+				return name
+			}
+		}
+	}
+	name, _ := os.Hostname()
+	if i := strings.IndexByte(name, '.'); i > 0 {
+		name = name[:i]
+	}
+	return name
 }
 
 // loginShell runs a script the way the person's own Terminal would, so the

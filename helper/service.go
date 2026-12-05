@@ -1,0 +1,127 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"go.laravel.com/console"
+	"go.laravel.com/process"
+)
+
+// Label names the background service to launchd.
+const Label = "app.koati.helper"
+
+func plistPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, "Library", "LaunchAgents", Label+".plist")
+}
+
+func domain() string { return fmt.Sprintf("gui/%d", os.Getuid()) }
+
+// Install starts the helper at login and keeps it running.
+type Install struct{}
+
+func (*Install) Name() string        { return "install" }
+func (*Install) Description() string { return "Start the helper now and each time you log in" }
+
+func (*Install) Run(ctx context.Context, c *console.Console) error {
+	if runtime.GOOS != "darwin" {
+		return errors.New("install sets up a macOS background service; on Linux, run `koati-helper watch` from your own service manager for now")
+	}
+	if _, err := Load(); err != nil {
+		return err
+	}
+	program, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	program, _ = filepath.EvalSymlinks(program)
+
+	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>%s</string>
+	<key>ProgramArguments</key>
+	<array><string>%s</string><string>watch</string></array>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><true/>
+	<key>ThrottleInterval</key><integer>30</integer>
+	<key>ProcessType</key><string>Background</string>
+	<key>StandardOutPath</key><string>%s</string>
+	<key>StandardErrorPath</key><string>%s</string>
+</dict>
+</plist>
+`, Label, xmlEscape(program), xmlEscape(filepath.Join(Home(), "helper.log")), xmlEscape(filepath.Join(Home(), "helper.log")))
+
+	if err := os.MkdirAll(filepath.Dir(plistPath()), 0o755); err != nil {
+		return err
+	}
+	// Replace one that's already there, so installing again updates it.
+	_, _ = process.Quietly().Run(ctx, "launchctl", "bootout", domain()+"/"+Label)
+	if err := os.WriteFile(plistPath(), []byte(plist), 0o644); err != nil {
+		return err
+	}
+	if _, err := process.EnsureSuccessful().Run(ctx, "launchctl", "bootstrap", domain(), plistPath()); err != nil {
+		return err
+	}
+	c.Success("Koati's helper is running. It starts Claude when you leave Koati a card.")
+	return nil
+}
+
+// Uninstall stops the helper and takes it out of login.
+type Uninstall struct{}
+
+func (*Uninstall) Name() string        { return "uninstall" }
+func (*Uninstall) Description() string { return "Stop the helper and don't start it at login" }
+
+func (*Uninstall) Run(ctx context.Context, c *console.Console) error {
+	_, _ = process.Quietly().Run(ctx, "launchctl", "bootout", domain()+"/"+Label)
+	if err := os.Remove(plistPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	c.Success("Koati's helper is stopped and won't start at login. Its key stays in " + filepath.Join(Home(), "helper.env") + " until you remove it.")
+	return nil
+}
+
+// Status says whether the helper is running and whether Koati answers.
+type Status struct{}
+
+func (*Status) Name() string        { return "status" }
+func (*Status) Description() string { return "Say whether the helper is running and can reach Koati" }
+
+func (*Status) Run(ctx context.Context, c *console.Console) error {
+	result, _ := process.Quietly().Run(ctx, "launchctl", "print", domain()+"/"+Label)
+	switch {
+	case result != nil && result.Successful() && strings.Contains(result.Output, "state = running"):
+		c.Success("Running in the background.")
+	case result != nil && result.Successful():
+		c.Warn("Installed, but not running right now.")
+	default:
+		c.Warn("Not installed as a background service.")
+	}
+
+	if !hasClaude(ctx) {
+		c.Warn("Claude Code isn't on this computer's PATH.")
+	} else {
+		c.Info("Claude Code found.")
+	}
+
+	settings, err := Load()
+	if err != nil {
+		c.Warn(err.Error())
+		return nil
+	}
+	// No check from here: a check is what claims a card, and status must never start one.
+	c.Info("Set up for " + settings.URL + ". The log is " + filepath.Join(Home(), "helper.log") + ".")
+	return nil
+}
+
+func xmlEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
+}

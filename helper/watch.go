@@ -1,0 +1,184 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"go.laravel.com/console"
+	"go.laravel.com/httpclient"
+	"go.laravel.com/process"
+)
+
+// RunLimit is the longest one card's run may take before it's stopped.
+const RunLimit = 45 * time.Minute
+
+// Check is what the helper tells Koati each time it looks.
+type Check struct {
+	Device    string    `json:"device"`
+	Version   string    `json:"version"`
+	Assistant string    `json:"assistant"`
+	State     string    `json:"state"`
+	Detail    string    `json:"detail,omitempty"`
+	Finished  *Finished `json:"finished,omitempty"`
+}
+
+// Finished goes once, on the first check after a run ends.
+type Finished struct {
+	OK      bool `json:"ok"`
+	Seconds int  `json:"seconds"`
+}
+
+// Answer is what Koati says back.
+type Answer struct {
+	Start  bool    `json:"start"`
+	Cards  int     `json:"cards"`
+	Prompt *string `json:"prompt"`
+	Every  int     `json:"every"`
+}
+
+// Watch is the long-running loop the background service runs: check in with
+// Koati, start Claude when Koati says so, one run at a time.
+type Watch struct{}
+
+func (*Watch) Name() string        { return "watch" }
+func (*Watch) Description() string { return "Check in with Koati and start Claude when a card is waiting" }
+func (*Watch) LongRunning() bool   { return true }
+
+func (*Watch) Run(ctx context.Context, c *console.Console) error {
+	settings, err := Load()
+	if err != nil {
+		return err
+	}
+	log, err := openLog()
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+
+	device, _ := os.Hostname()
+	device = strings.TrimSuffix(device, ".local")
+	say := func(format string, args ...any) {
+		fmt.Fprintf(log, "%s %s\n", time.Now().Format(time.RFC3339), fmt.Sprintf(format, args...))
+	}
+	say("helper %s watching %s", Version, settings.URL)
+
+	var running *process.Running
+	var started time.Time
+	var finished *Finished
+	every := 5 * time.Second
+
+	for {
+		state, detail := "ready", ""
+		if running != nil {
+			select {
+			case <-running.Done():
+				result, waitErr := running.Wait()
+				ok := waitErr == nil && result != nil && result.Successful()
+				finished = &Finished{OK: ok, Seconds: int(time.Since(started).Seconds())}
+				say("claude finished: ok=%t after %ds", ok, finished.Seconds)
+				running = nil
+			default:
+				state = "working"
+				detail = "Claude is working, " + time.Since(started).Round(time.Minute).String()
+			}
+		}
+		if running == nil && !hasClaude(ctx) {
+			state, detail = "missing", "Claude Code isn't installed on this computer, or isn't on its PATH"
+		}
+
+		answer, err := check(ctx, settings, Check{
+			Device: device, Version: Version, Assistant: "claude",
+			State: state, Detail: detail, Finished: finished,
+		})
+		if err != nil {
+			say("check failed: %v", err)
+		} else {
+			finished = nil
+			if answer.Every > 0 {
+				every = time.Duration(answer.Every) * time.Second
+			}
+			if answer.Start && running == nil && state == "ready" && answer.Prompt != nil && *answer.Prompt != "" {
+				running, err = startClaude(ctx, *answer.Prompt, log)
+				if err != nil {
+					say("couldn't start claude: %v", err)
+					finished = &Finished{OK: false, Seconds: 0}
+				} else {
+					started = time.Now()
+					say("started claude for %d waiting", answer.Cards)
+					// Say Working straight away rather than on the next tick.
+					continue
+				}
+			}
+		}
+
+		select {
+		case <-ctx.Done():
+			if running != nil {
+				_, _ = running.Stop(10 * time.Second)
+			}
+			say("helper stopped")
+			return nil
+		case <-time.After(every):
+		}
+	}
+}
+
+// check posts one check to Koati. The key goes only in the header.
+func check(ctx context.Context, settings Settings, body Check) (Answer, error) {
+	response, err := httpclient.Token(settings.Key).JSON(body).Timeout(15*time.Second).Post(ctx, settings.URL)
+	if err != nil {
+		return Answer{}, err
+	}
+	if response.Status == 401 || response.Status == 403 {
+		return Answer{}, errors.New("Koati didn't accept this computer's key; set it up again from Settings → Your assistant")
+	}
+	if response.Status >= 300 {
+		return Answer{}, fmt.Errorf("Koati answered %d", response.Status)
+	}
+	return response.JSON[Answer]()
+}
+
+// loginShell runs a script the way the person's own Terminal would, so the
+// PATH that finds `claude` is theirs.
+func loginShell() string {
+	if shell := os.Getenv("SHELL"); shell != "" {
+		return shell
+	}
+	return "/bin/zsh"
+}
+
+func hasClaude(ctx context.Context) bool {
+	result, err := process.Timeout(20*time.Second).Quietly().Run(ctx, loginShell(), "-l", "-c", "command -v claude")
+	if err != nil || result == nil {
+		return false
+	}
+	return result.Successful()
+}
+
+// startClaude runs `claude -p` with Koati's prompt in ~/Koati. The prompt goes
+// through the environment, never the command line, so nothing needs quoting.
+func startClaude(ctx context.Context, prompt string, log io.Writer) (*process.Running, error) {
+	dir := WorkDir()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	return process.Timeout(RunLimit).
+		Dir(dir).
+		Env("KOATI_PROMPT", prompt).
+		Stdout(log).
+		Stderr(log).
+		Start(ctx, loginShell(), "-l", "-c", `exec claude -p "$KOATI_PROMPT" --permission-mode auto`)
+}
+
+func openLog() (*os.File, error) {
+	if err := os.MkdirAll(Home(), 0o700); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(filepath.Join(Home(), "helper.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+}

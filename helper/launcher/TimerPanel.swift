@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import QuartzCore
 import Security
 
 private struct Stopwatch: Decodable {
@@ -10,7 +11,10 @@ private struct Stopwatch: Decodable {
         let card: Card?
     }
 
-    struct Unattached: Decodable { let seconds: Int }
+    struct Unattached: Decodable {
+        let id: Int?
+        let seconds: Int
+    }
 
     struct Budget: Decodable {
         struct Quote: Decodable {
@@ -24,10 +28,12 @@ private struct Stopwatch: Decodable {
     let running: Running?
     let unattached: Unattached?
     let budget: Budget?
+    let workspaceId: Int?
 }
 
 private struct TimerRequestError: Error {
     let status: Int
+    let message: String?
 }
 
 private final class TimerHTTP: NSObject, URLSessionTaskDelegate, Sendable {
@@ -82,7 +88,10 @@ private struct TimerClient {
         let (data, response) = try await Self.session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 202 { return nil }
-        guard status == 200 else { throw TimerRequestError(status: status) }
+        guard status == 200 else {
+            let details = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            throw TimerRequestError(status: status, message: details?["message"] as? String)
+        }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         decoder.dateDecodingStrategy = .iso8601
@@ -181,7 +190,7 @@ private final class TimerWindow: NSPanel {
 }
 
 @MainActor
-private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
+private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     private struct Pairing {
         let secret: String
         let challenge: String
@@ -204,12 +213,15 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let controlSpacing: CGFloat = 5
     private let mark = TimerGlass()
     private let clock = NSTextField(labelWithString: "0:00:00")
-    private let hint = NSTextField(labelWithString: "")
+    private let hint = NSTextField(wrappingLabelWithString: "")
+    private lazy var statusCard = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                          backing: .buffered, defer: false)
+    private var statusDestination: NSRect?
+    private var statusTransition = 0
     private let status = NSTextField(labelWithString: "")
-    private let connectHint = NSTextField(labelWithString: "")
     private var menuTime: String?
     private lazy var action = icon("play.fill", "Start timer", #selector(changeClock))
-    private lazy var attach = icon("paperclip", "Attach time in Koati", #selector(openTime))
+    private lazy var attach = icon("paperclip", "Attach time in Koati", #selector(openAttachment))
     private lazy var open = icon("arrow.up.right", "Open Time in Koati", #selector(openTime))
     private lazy var pair = NSButton(title: "", target: self, action: #selector(connect))
     private lazy var pairWidth = pair.widthAnchor.constraint(equalToConstant: 80)
@@ -217,7 +229,11 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var stopwatch: Stopwatch?
     private var pairing: Pairing?
     private var message: String?
-    private var requestInFlight = false
+    private var pairingInFlight = false
+    private var refreshTask: Task<Void, Never>?
+    private var command: String?
+    private var lastConfirmed: Date?
+    private var stale = false
     private var pulse = 0
     private var ticker: Timer?
 
@@ -249,9 +265,9 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
         add(panel.isVisible ? "Hide timer" : "Show timer", #selector(toggle), to: menu)
         if stopwatch != nil {
-            add(stopwatch?.running == nil ? "Start timer" : "Stop timer", #selector(changeClock), to: menu).isEnabled = !requestInFlight
-            if stopwatch?.running == nil && stopwatch?.unattached != nil {
-                add("Attach time in Koati", #selector(openTime), to: menu)
+            add(clockAction, #selector(changeClock), to: menu).isEnabled = command == nil
+            if stopwatch?.unattached != nil {
+                add("Attach time in Koati", #selector(openAttachment), to: menu)
             }
         }
         add("Open Time in Koati", #selector(openTime), to: menu)
@@ -286,6 +302,11 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func place() {
         guard let bounds = (panel.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame else { return }
         panel.setFrameOrigin(corner.origin(of: panel.frame.size, in: bounds))
+        layoutStatusCard()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        layoutStatusCard()
     }
 
     @objc private func move(_ sender: NSMenuItem) {
@@ -298,13 +319,17 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         render()
         place()
         panel.orderFrontRegardless()
+        layoutStatusCard()
     }
 
     @objc private func toggle() {
         panel.isVisible ? hide() : show()
     }
 
-    @objc private func hide() { panel.orderOut(nil) }
+    @objc private func hide() {
+        panel.orderOut(nil)
+        layoutStatusCard()
+    }
     @objc private func quit() { NSApp.terminate(nil) }
 
     private func icon(_ symbol: String, _ label: String, _ selector: Selector) -> NSButton {
@@ -327,6 +352,8 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.isMovableByWindowBackground = true
         panel.title = "Koati Timer"
+        panel.delegate = self
+        configureStatusCard()
 
         let content = NSView(frame: NSRect(origin: .zero, size: panel.frame.size))
         panel.contentView = TimerAppearance.backdrop(content: content)
@@ -334,27 +361,23 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         mark.widthAnchor.constraint(equalToConstant: 24).isActive = true
         mark.heightAnchor.constraint(equalToConstant: 29).isActive = true
 
-        clock.font = .monospacedDigitSystemFont(ofSize: 23, weight: .semibold)
+        clock.font = .monospacedDigitSystemFont(ofSize: 22, weight: .semibold)
         clock.textColor = .white
         status.font = .systemFont(ofSize: 13, weight: .semibold)
         status.textColor = .white
         status.lineBreakMode = .byTruncatingTail
-        for detail in [hint, connectHint] {
-            detail.font = .systemFont(ofSize: 10, weight: .medium)
-            detail.textColor = .white.withAlphaComponent(0.76)
-            detail.lineBreakMode = .byTruncatingTail
-        }
         center.orientation = .vertical
         center.alignment = .leading
         center.spacing = 1
         center.detachesHiddenViews = true
-        [clock, hint, status, connectHint].forEach { center.addArrangedSubview($0) }
+        [clock, status].forEach { center.addArrangedSubview($0) }
         centerWidth.isActive = true
-        [hint, status, connectHint].forEach { $0.trailingAnchor.constraint(lessThanOrEqualTo: center.trailingAnchor).isActive = true }
+        status.trailingAnchor.constraint(lessThanOrEqualTo: center.trailingAnchor).isActive = true
 
         let close = icon("xmark", "Hide timer", #selector(hide))
         close.contentTintColor = .white.withAlphaComponent(0.72)
         TimerAppearance.accent(action)
+        TimerAppearance.accent(attach)
         pair.isBordered = false
         pair.heightAnchor.constraint(equalToConstant: 30).isActive = true
         pairWidth.isActive = true
@@ -372,6 +395,75 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             bar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -rightInset),
             bar.centerYAnchor.constraint(equalTo: content.centerYAnchor),
         ])
+    }
+
+    private func configureStatusCard() {
+        statusCard.title = "Koati Timer Status"
+        statusCard.isOpaque = false
+        statusCard.backgroundColor = .clear
+        statusCard.hasShadow = true
+        statusCard.ignoresMouseEvents = true
+        statusCard.hidesOnDeactivate = false
+        statusCard.level = panel.level
+        statusCard.collectionBehavior = panel.collectionBehavior
+
+        let content = NSView()
+        statusCard.contentView = TimerAppearance.backdrop(content: content, radius: 13)
+        hint.font = .systemFont(ofSize: 11, weight: .medium)
+        hint.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(hint)
+        NSLayoutConstraint.activate([
+            hint.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 11),
+            hint.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -11),
+            hint.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+        ])
+    }
+
+    private func layoutStatusCard() {
+        let face = panel.frame
+        let width = max(1, face.width - 12)
+        let textWidth = max(1, width - 22)
+        let textSize = (hint.stringValue as NSString).boundingRect(
+            with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: hint.font ?? NSFont.systemFont(ofSize: 11)]
+        )
+        hint.preferredMaxLayoutWidth = textWidth
+        let height = max(29, ceil(textSize.height) + 14)
+        let tucked = NSRect(x: face.minX + 6, y: face.midY - height / 2, width: width, height: height)
+        let bounds = (panel.screen ?? NSScreen.main)?.visibleFrame
+        let goesUp = face.midY < (bounds?.midY ?? face.midY + 1)
+        let expanded = NSRect(
+            x: tucked.minX,
+            y: goesUp ? face.maxY + 4 : face.minY - height - 4,
+            width: width,
+            height: height
+        )
+        let visible = panel.isVisible && !hint.stringValue.isEmpty
+        let destination = visible ? expanded : nil
+        guard destination != statusDestination else { return }
+        statusDestination = destination
+        statusTransition += 1
+        let transition = statusTransition
+
+        if visible && statusCard.parent == nil {
+            statusCard.setFrame(tucked, display: true)
+            panel.addChildWindow(statusCard, ordered: .below)
+        }
+
+        // The child stays ordered behind the face throughout the slide and moves with it when dragged.
+        let duration = !panel.isVisible || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.0 : 0.19
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = CAMediaTimingFunction(name: visible ? .easeOut : .easeIn)
+            statusCard.animator().setFrame(destination ?? tucked, display: true)
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.statusTransition == transition, self.statusDestination == nil else { return }
+                self.panel.removeChildWindow(self.statusCard)
+                self.statusCard.orderOut(nil)
+            }
+        }
     }
 
     private func fitPanel() {
@@ -397,8 +489,23 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openTime() {
+        openTimeInBrowser(entry: nil)
+    }
+
+    @objc private func openAttachment() {
+        openTimeInBrowser(entry: stopwatch?.unattached?.id)
+    }
+
+    private func openTimeInBrowser(entry: Int?) {
         var target = URLComponents(url: client.origin.appendingPathComponent("work"), resolvingAgainstBaseURL: false)
-        target?.queryItems = [URLQueryItem(name: "side", value: "time")]
+        var query = [URLQueryItem(name: "side", value: "time")]
+        if let entry {
+            query.append(URLQueryItem(name: "attach_time", value: String(entry)))
+            if let workspace = stopwatch?.workspaceId {
+                query.append(URLQueryItem(name: "time_workspace", value: String(workspace)))
+            }
+        }
+        target?.queryItems = query
         if let url = target?.url { NSWorkspace.shared.open(url) }
     }
 
@@ -429,9 +536,15 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func refresh() {
-        guard !requestInFlight else { return }
+        guard !pairingInFlight, command == nil, refreshTask == nil else { return }
         if let token {
-            updateClock(token: token)
+            refreshTask = Task {
+                await updateClock(token: token)
+                if !Task.isCancelled {
+                    refreshTask = nil
+                    render()
+                }
+            }
         } else if let pairing {
             guard pairing.expiresAt > Date() else {
                 self.pairing = nil
@@ -439,9 +552,9 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 render()
                 return
             }
-            requestInFlight = true
+            pairingInFlight = true
             Task {
-                defer { requestInFlight = false; render() }
+                defer { pairingInFlight = false; render() }
                 do {
                     let grant: Grant? = try await client.request("/pair", body: ["secret": pairing.secret])
                     if let grant {
@@ -460,33 +573,66 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private var clockAction: String {
+        if let command { return command == "/stop" ? "Stopping…" : "Starting…" }
+        return stopwatch?.running == nil ? "Start timer" : "Stop timer"
+    }
+
     @objc private func changeClock() {
-        guard let token, !requestInFlight else { return }
-        if let running = stopwatch?.running {
-            updateClock(token: token, path: "/stop", body: ["id": running.id])
-        } else {
-            updateClock(token: token, path: "/start", body: [:])
+        guard let token, let stopwatch, command == nil else { return }
+        let running = stopwatch.running
+        let path = running == nil ? "/start" : "/stop"
+        let body = running.map { ["id": $0.id] } ?? [:]
+        refreshTask?.cancel()
+        refreshTask = nil
+        command = path
+        render()
+        Task {
+            await updateClock(token: token, path: path, body: body)
+            command = nil
+            render()
         }
     }
 
-    private func updateClock(token: String, path: String = "", body: [String: Any]? = nil) {
-        requestInFlight = true
-        render()
-        Task {
-            defer { requestInFlight = false; render() }
-            do {
-                stopwatch = try await client.request(path, token: token, body: body)
-                message = nil
-            } catch let error as TimerRequestError where [401, 403].contains(error.status) {
-                keychain.clear()
-                self.token = nil
-                stopwatch = nil
-                message = "Reconnect to Koati"
-            } catch let error as TimerRequestError where error.status == 409 {
-                stopwatch = nil
-                message = "Switch back to your workspace"
-            } catch {
-                message = body == nil ? "Can’t reach Koati" : "Timer didn’t update. Try again."
+    private func updateClock(token: String, path: String = "", body: [String: Any]? = nil) async {
+        do {
+            let next: Stopwatch? = try await client.request(path, token: token, body: body)
+            guard !Task.isCancelled else { return }
+            stopwatch = next
+            lastConfirmed = Date()
+            stale = false
+            message = nil
+        } catch {
+            guard !Task.isCancelled else { return }
+            if let error = error as? TimerRequestError {
+                switch error.status {
+                case 401, 403:
+                    keychain.clear()
+                    self.token = nil
+                    stopwatch = nil
+                    message = "Reconnect to Koati"
+                    return
+                case 409:
+                    if error.message == "A timer is running in another workspace." {
+                        message = error.message
+                    } else {
+                        stopwatch = nil
+                        message = "Switch back to your workspace"
+                    }
+                    return
+                default:
+                    break
+                }
+            }
+            stale = true
+            if path == "/start" {
+                message = "Couldn’t confirm Start"
+            } else if path == "/stop" {
+                message = "Couldn’t confirm Stop"
+            } else if lastConfirmed != nil {
+                message = "Showing last confirmed time"
+            } else {
+                message = "Can’t reach Koati"
             }
         }
     }
@@ -494,21 +640,21 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func render() {
         let connected = token != nil
         let running = stopwatch?.running
-        let elapsed = max(0, running.map { Int(Date().timeIntervalSince($0.startedAt)) } ?? stopwatch?.unattached?.seconds ?? 0)
+        let nowForClock = stale ? (lastConfirmed ?? Date()) : Date()
+        let elapsed = max(0, running.map { Int(nowForClock.timeIntervalSince($0.startedAt)) } ?? stopwatch?.unattached?.seconds ?? 0)
         clock.stringValue = String(format: "%d:%02d:%02d", elapsed / 3600, elapsed / 60 % 60, elapsed % 60)
         let displayTime = running != nil || stopwatch?.unattached != nil ? clock.stringValue : ""
         if let button = item?.button, menuTime != displayTime {
             menuTime = displayTime
             button.image = TimerAppearance.menuImage(time: displayTime)
-            button.setAccessibilityLabel(displayTime.isEmpty ? "Koati Timer" : "Koati Timer, " + displayTime)
         }
+        let accessibleTime = displayTime.isEmpty ? "Koati Timer" : "Koati Timer, " + displayTime
+        item?.button?.setAccessibilityLabel(stale ? accessibleTime + ", last confirmed" : accessibleTime)
         let now = Calendar.current.dateComponents([.hour, .minute], from: Date())
         mark.fraction = running == nil ? Double((now.hour ?? 0) % 12 * 60 + (now.minute ?? 0)) / 720 : Double(elapsed % 3600) / 3600
         clock.isHidden = !connected
         status.isHidden = connected
         status.stringValue = pairing.map { "Code " + $0.code } ?? "Koati Timer"
-        connectHint.isHidden = connected
-        connectHint.stringValue = pairing == nil ? message ?? "Use your Koati stopwatch" : "Match this code in Koati"
         pair.isHidden = connected
         let pairTitle = pairing == nil ? "Connect" : "Open Koati"
         if pair.attributedTitle.string != pairTitle || pair.attributedTitle.length == 0 {
@@ -517,13 +663,14 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white]
             )
         }
-        action.isHidden = !connected
-        action.isEnabled = stopwatch != nil && !requestInFlight
-        let actionName = running == nil ? "Start timer" : "Stop timer"
-        action.image = NSImage(systemSymbolName: running == nil ? "play.fill" : "stop.fill", accessibilityDescription: actionName)
-        action.setAccessibilityLabel(actionName)
-        action.toolTip = actionName
-        attach.isHidden = !connected || running != nil || stopwatch?.unattached == nil
+        let offersAttachment = running == nil && command == nil && stopwatch?.unattached != nil
+        action.isHidden = !connected || offersAttachment
+        action.isEnabled = stopwatch != nil && command == nil
+        let symbol = command == nil ? (running == nil ? "play.fill" : "stop.fill") : "ellipsis"
+        action.image = NSImage(systemSymbolName: symbol, accessibilityDescription: clockAction)
+        action.setAccessibilityLabel(clockAction)
+        action.toolTip = clockAction
+        attach.isHidden = !connected || !offersAttachment
         open.isHidden = !connected || !attach.isHidden
 
         let warning = stopwatch?.budget.flatMap { budget -> (String, NSColor)? in
@@ -536,11 +683,11 @@ private final class TimerApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let scope = quotes.filter { $0.1 == highest }.map { $0.0 }.joined(separator: " & ")
             return (scope + (highest == 2 ? " over quote" : " near quote"), highest == 2 ? .systemRed : .systemOrange)
         }
-        hint.stringValue = message ?? warning?.0 ?? running?.card?.title ?? (attach.isHidden ? "" : "Ready to attach")
-        hint.textColor = message == nil ? warning?.1 ?? .white.withAlphaComponent(0.75) : .systemOrange
-        hint.toolTip = hint.stringValue
-        hint.isHidden = !connected || hint.stringValue.isEmpty
+        let pairingHint = pairing == nil ? nil : "Match this code in Koati"
+        hint.stringValue = (command == nil ? nil : clockAction) ?? message ?? pairingHint ?? warning?.0 ?? running?.card?.title ?? ""
+        hint.textColor = message == nil || command != nil ? warning?.1 ?? .white.withAlphaComponent(0.88) : .systemOrange
         fitPanel()
+        layoutStatusCard()
     }
 }
 

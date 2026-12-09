@@ -2,11 +2,11 @@ import AppKit
 
 @MainActor
 enum TimerAppearance {
-    static func backdrop(content: NSView) -> NSView {
+    static func backdrop(content: NSView, radius: CGFloat = 20) -> NSView {
         let backdrop: NSView
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
-            glass.cornerRadius = 20
+            glass.cornerRadius = radius
             glass.style = .regular
             glass.tintColor = NSColor(srgbRed: 0.25, green: 0.19, blue: 0.38, alpha: 0.24)
             glass.contentView = content
@@ -17,7 +17,7 @@ enum TimerAppearance {
             glass.blendingMode = .behindWindow
             glass.state = .active
             glass.wantsLayer = true
-            glass.layer?.cornerRadius = 20
+            glass.layer?.cornerRadius = radius
             glass.layer?.masksToBounds = true
             glass.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
             glass.layer?.borderWidth = 1

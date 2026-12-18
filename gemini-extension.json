@@ -1,6 +1,6 @@
 {
     "name": "koati",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "description": "Koati's connector and the routine that works through what your team left for you.",
     "mcpServers": {
         "koati": {

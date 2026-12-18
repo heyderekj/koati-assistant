@@ -11,7 +11,15 @@ In Claude Code:
 
 Then sign in to Koati when Claude asks. Ask it to "go through Koati", or run the routine on a schedule.
 
-Nothing here does anything Koati's connector doesn't already do. The plugin holds three things: the server's address, the routine (word for word the same as Koati's own, at `/assistant/skill.md`), and hooks that tell the card where Claude has got to.
+Nothing here does anything Koati's connector doesn't already do. The plugin holds four things: the server's address, the routine (word for word the same as Koati's own, at `/assistant/skill.md`), hooks that tell the card where Claude has got to, and a **Second look** helper.
+
+## The finish line
+
+Before a card goes back, the routine takes it over three stops: **Tidy** (only what was asked), **On brand** (the kit, its rules and parts, and the site's brand check when it has one) and **Second look** (a fresh read against the ask, the brief, the agreements and the rules). Claude says each stop on the card as it goes, and fixes what they find.
+
+For the Second look, the plugin brings a `second-look` agent: Claude hands it only the ask, the brief, the agreements and rules, and where the finished work is, never its own notes, so the read is fresh. It reads and answers with up to three findings, each quoting where its rule comes from. It changes nothing.
+
+If somebody on the team writes on the card while Claude works on it, the next hook answers with what they wrote, once, and Claude takes it into the work. Nobody has to take the card back to say one more thing.
 
 ## What the hooks send
 
@@ -30,7 +38,7 @@ They send three things only:
 - The event's name: a prompt, a tool call, a permission prompt, a turn ending, the session ending.
 - After one of Koati's own tools, the card it was called on, with the pickup round and run that Koati gave out for it.
 
-Never your prompts, commands, file paths or file contents. Koati notes nothing about a session that never touches a card left for Claude. Turn them off by disabling the plugin from `/plugin`.
+Never your prompts, commands, file paths or file contents. What comes back is only ever what a person wrote on the card Claude is working on. Koati notes nothing about a session that never touches a card left for Claude. Turn them off by disabling the plugin from `/plugin`.
 
 ## Gemini CLI
 

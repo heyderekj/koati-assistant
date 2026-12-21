@@ -23,24 +23,37 @@ fi
 if [ ! -f "$key" ]; then
     mkdir -p "$(dirname "$key")"
     # P-384, because the openssl that comes with macOS can't make Ed25519 keys.
-    (umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:secp384r1 -out "$key")
+    (umask 077 && openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:secp384r1 -out "$key.new")
+    mv "$key.new" "$key"
 fi
 
 # The lines openssl prints under a heading, as one hex string.
 hex() { grep -A4 "$1:" | tail -n +2 | grep -E '^ ' | tr -d ' :\n'; }
 
-public="$(openssl ec -in "$key" -text -noout -conv_form compressed 2>/dev/null | hex pub | perl -ne 'print pack "H*", $_' | base64)"
+public="$(openssl ec -in "$key" -text -noout -conv_form compressed 2>/dev/null | hex pub | perl -ne 'print pack "H*", $_' | base64)" || true
+if [ -z "$public" ]; then
+    echo "Couldn't read the key at $key." >&2
+    exit 1
+fi
 record="v=MCPv1; k=ecdsap384; p=$public"
 
-if ! dig +short TXT "$domain" | tr -d '"' | grep -qF "$record"; then
+if ! found="$(dig +short TXT "$domain")"; then
+    echo "Couldn't look up $domain's DNS records. Check the connection and run this again." >&2
+    exit 1
+fi
+
+if ! tr -d '"' <<<"$found" | grep -qF "$record"; then
     echo "Add this TXT record to $domain itself (name: @), wait a few minutes, then run this again:"
     echo
     echo "  $record"
     exit 0
 fi
 
-# Some openssl versions print the number with a leading 00; the registry wants its 48 bytes.
+# The registry wants exactly 48 bytes. Some openssl versions add a leading 00, and
+# the Mac's own drops leading zeros. The tool's released versions take the key only
+# as a flag.
 private="$(openssl ec -in "$key" -text -noout 2>/dev/null | hex priv | tail -c 96)"
+private="$(printf '%96s' "$private" | tr ' ' 0)"
 
 mcp-publisher login dns --algorithm ecdsap384 --domain "$domain" --private-key "$private"
 mcp-publisher publish

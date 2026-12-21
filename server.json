@@ -4,7 +4,7 @@
     "title": "Koati",
     "description": "Pick up the cards your team leaves for you, and hand the work back for a person to review.",
     "version": "1.0.0",
-    "websiteUrl": "https://gokoati.com/assistant",
+    "websiteUrl": "https://gokoati.com/assistant?from=mcp-registry",
     "repository": {
         "url": "https://github.com/heyderekj/koati-assistant",
         "source": "github"

@@ -66,4 +66,4 @@ The same card states, for the other assistants: `codex/` holds hooks for Codex, 
 
 ## The MCP Registry
 
-`server.json` is Koati's entry in the [official MCP Registry](https://modelcontextprotocol.io/registry/about), as `app.koati/koati`. Other directories copy from there, so it is the one place to change the listing. To publish it, run `bash scripts/publish-registry.sh` on your own computer: the first run prints a DNS record for koati.app, and the next one publishes. Raise `version` in `server.json` each time the listing changes.
+`server.json` is Koati's entry in the [official MCP Registry](https://modelcontextprotocol.io/registry/about), as `app.koati/koati`. Other directories copy from there, so it is the one place to change the listing. To publish it, run `bash scripts/publish-registry.sh` on your own computer: the first run prints a DNS record for koati.app, and the next one publishes. Raise `version` in `server.json` each time the listing changes. The key is `~/.koati/mcp-registry.pem`: copy it to a new computer, or let the script make another and remove the old DNS record.

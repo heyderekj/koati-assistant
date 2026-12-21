@@ -1,0 +1,14 @@
+{
+    "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+    "name": "app.koati/koati",
+    "title": "Koati",
+    "description": "Pick up the cards your team leaves for you, and hand the work back for a person to review.",
+    "version": "1.0.0",
+    "websiteUrl": "https://gokoati.com/assistant",
+    "repository": {
+        "url": "https://github.com/heyderekj/koati-assistant",
+        "source": "github"
+    },
+    "icons": [{ "src": "https://koati.app/icon-192.png", "mimeType": "image/png", "sizes": ["192x192"] }],
+    "remotes": [{ "type": "streamable-http", "url": "https://koati.app/mcp/koati" }]
+}

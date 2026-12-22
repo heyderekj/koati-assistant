@@ -48,7 +48,7 @@ This repository is also a Gemini CLI extension (`gemini-extension.json`):
 gemini extensions install https://github.com/heyderekj/koati-assistant
 ```
 
-Then run `/mcp auth koati` and sign in. It brings the same server, the same routine (`skills/go-through-koati/`), a `/koati` command and `GEMINI.md`.
+Then run `/mcp auth koati` and sign in. It brings the same server, the same routine (`skills/go-through-koati/`), the set-up skill (`skills/set-up-koati/`), a `/koati` command and `GEMINI.md`.
 
 Its hooks (`hooks/hooks.json`, running `gemini/koati-hook.sh`) give a card the same **Working**, **Waiting** and **Stopped**. A command hook can't use the sign-in, so they need a hooks key: in Koati, open Settings → Your assistant → More ways to connect → Live progress on cards → Gemini CLI, press Make the install command, and run the one line it shows. It keeps the key in `~/.koati/hooks.env`, readable only by you. A `KOATI_KEY=…` in a `.env` beside the extension, or in your shell, still works. The key can only report what Gemini is doing on a card. Without it the hooks do nothing.
 
@@ -64,7 +64,7 @@ The Antigravity CLI reads Gemini's servers from `~/.gemini/config/mcp_config.jso
 
 The repository itself is also an [Agent Plugin](https://agent-plugins.org), the shared format from OpenAI, Microsoft, Amazon, Cursor and Vercel: `plugin.json`, `mcp.json` with Koati's address, and the routine in `skills/`. An assistant that takes Agent Plugins (at launch: ChatGPT, Codex, Cursor, GitHub Copilot, VS Code and Kiro) can add Koati from this repository's address, then sign in. It has no hooks, because the format has none, so the card hears what the assistant reports itself.
 
-In ChatGPT, pressing Set up after installing opens a chat with `skills/set-up-koati/`: it checks the sign-in, asks when to pick up cards and which tools to connect, and ends there. Anywhere else, ask to "set up Koati".
+It also holds `skills/set-up-koati/`, which checks the sign-in, then asks when to pick up cards and which tools to connect. OpenAI's plugin docs say ChatGPT opens it when somebody presses Set up after installing (`onboardingSkill` in `plugin.json`); that starts once a version that carries it is listed. In the other apps, ask to "set up Koati".
 
 It is built to the 1.0.0 schemas. It has not been installed in each of those apps yet.
 

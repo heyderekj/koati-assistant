@@ -1,0 +1,21 @@
+{
+    "mcpServers": {
+        "koati": {
+            "type": "streamable-http",
+            "url": "https://koati.app/mcp/koati",
+            "extensions": {
+                "com.openai": {
+                    "auth": {
+                        "type": "oauth",
+                        "authorizationUrl": "https://koati.app/oauth/authorize",
+                        "tokenUrl": "https://koati.app/oauth/token",
+                        "registrationUrl": "https://koati.app/oauth/register",
+                        "client": {
+                            "mode": "dcr"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

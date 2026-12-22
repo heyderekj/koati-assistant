@@ -71,7 +71,7 @@ It also holds `skills/set-up-koati/`, which checks the sign-in, then asks when t
 
 `skills/put-this-in-koati/` and `skills/weekly-recap/` are the same files as in `plugins/koati/skills/`. Change both copies together. The recap is a copy of `resources/assistant/skills/weekly-recap/` in Koati's own repository, so change it there first.
 
-`plugin.json` also holds Koati's listing in ChatGPT (`extensions.com.openai`: the words, links and icon), and `mcp.json` how ChatGPT signs in. To put a new version there, raise `version` in `plugin.json`, change `release_notes`, run `bash scripts/build-openai-zip.sh`, and upload the ZIP on Koati's page at platform.openai.com/plugins.
+`plugin.json` also holds Koati's listing in ChatGPT (`extensions.com.openai`: the words, links and icon), and `openai/` what only that listing's ZIP needs: how ChatGPT signs in and the review's test cases. To put a new version there, raise `version` in `plugin.json`, change `release_notes`, run `bash scripts/build-openai-zip.sh`, and upload the ZIP on Koati's page at platform.openai.com/plugins.
 
 It is built to the 1.0.0 schemas. It has not been installed in each of those apps yet.
 

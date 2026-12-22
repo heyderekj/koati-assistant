@@ -1,0 +1,50 @@
+{
+    "test_cases": {
+        "positive": [
+            {
+                "description": "See the work left for the assistant",
+                "prompt": "What has my team left for you in Koati?",
+                "tools_triggered": "list_handoffs",
+                "expected_behavior": "Lists each card left for the assistant, with its board and what was asked."
+            },
+            {
+                "description": "Read a card's brief",
+                "prompt": "Pick up the first one and tell me what they asked for.",
+                "tools_triggered": "get_handoff",
+                "expected_behavior": "Says the ask in the requester's words, what was agreed, and the files on it."
+            },
+            {
+                "description": "List boards",
+                "prompt": "Which boards can you see in Koati?",
+                "tools_triggered": "list_boards",
+                "expected_behavior": "Names each board the signed-in person can reach."
+            },
+            {
+                "description": "Find a card by its words",
+                "prompt": "Find the card about the pricing page in Koati.",
+                "tools_triggered": "search",
+                "expected_behavior": "Returns the matching cards with their boards, or says nothing matched."
+            },
+            {
+                "description": "Check the connection",
+                "prompt": "Is Koati connected?",
+                "tools_triggered": "check_connection",
+                "expected_behavior": "Says who it is signed in as, the workspace, what it can reach, and that it is working."
+            }
+        ],
+        "negative": [
+            {
+                "description": "General writing",
+                "prompt": "Write me a haiku about autumn."
+            },
+            {
+                "description": "Unrelated facts",
+                "prompt": "What's the capital of Australia?"
+            },
+            {
+                "description": "Another tool's job",
+                "prompt": "Convert 30 US dollars to euros."
+            }
+        ]
+    }
+}

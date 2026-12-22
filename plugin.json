@@ -1,12 +1,41 @@
 {
     "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
     "name": "koati",
-    "version": "0.2.0",
+    "version": "1.1.0",
     "description": "Pick up the cards your team leaves for you in Koati, with their briefs and the brand's rules, and hand the work back for a person to review.",
-    "author": { "name": "Koati", "email": "help@koatiapp.com", "url": "https://gokoati.com" },
+    "author": { "name": "Koati", "email": "help@gokoati.com", "url": "https://gokoati.com" },
     "homepage": "https://gokoati.com/assistant",
     "repository": "https://github.com/heyderekj/koati-assistant",
     "license": "MIT",
     "keywords": ["koati", "handoff", "review", "brand", "agency", "mcp"],
-    "extensions": { "com.openai": { "onboardingSkill": "./skills/set-up-koati/SKILL.md" } }
+    "extensions": {
+        "com.openai": {
+            "onboardingSkill": "./skills/set-up-koati/SKILL.md",
+            "interface": {
+                "displayName": "Koati",
+                "shortDescription": "Work your team left for you",
+                "longDescription": "Koati is the inbox for work that gets done. Requests your team gets from Slack, email and calls become cards that both sides agreed to.\n\nConnect Koati and ChatGPT can work on the cards a person leaves for it. It reads what was asked in their words, what was agreed, the brand and the team's rules for that board, then makes the work in the tools you already connected and hands it back with a note on what it made and what it assumed. A person reviews it and decides what the other side sees. ChatGPT never approves, shares or creates a card on its own.\n\nWhile it works, ChatGPT can say where it has got to, and ask the person who left the card when something is theirs to decide.",
+                "developerName": "Koati",
+                "category": "Productivity",
+                "capabilities": [
+                    "Read cards and briefs",
+                    "Hand work back for review"
+                ],
+                "websiteURL": "https://gokoati.com/?from=chatgpt-directory",
+                "supportURL": "https://gokoati.com/support",
+                "privacyPolicyURL": "https://gokoati.com/privacy",
+                "termsOfServiceURL": "https://gokoati.com/terms",
+                "defaultPrompt": [
+                    "What has my team left for you in Koati?",
+                    "Go through Koati for me.",
+                    "Which boards can you see in Koati?"
+                ],
+                "composerIcon": "./assets/icon.png",
+                "logo": "./assets/icon.png"
+            },
+            "publication": {
+                "release_notes": "Adds two skills: one sets Koati up right after installing, and one works through the cards your team left and hands each back for a person to check."
+            }
+        }
+    }
 }

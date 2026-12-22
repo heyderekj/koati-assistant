@@ -14,5 +14,5 @@ version="$(sed -n 's/^ *"version": "\([^"]*\)".*/\1/p' plugin.json | head -1)"
 file="$out/koati-openai-$version.zip"
 
 rm -f "$file"
-zip -qrX "$file" plugin.json mcp.json skills assets -x '*.DS_Store'
+zip -9qrXD "$file" plugin.json mcp.json skills assets -x '*.DS_Store'
 echo "$file"

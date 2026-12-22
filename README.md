@@ -14,7 +14,7 @@ Then sign in to Koati when Claude asks. Ask it to "go through Koati", or run the
 Nothing here does anything Koati's connector doesn't already do. The plugin holds five things: the server's address, the routine (word for word the same as Koati's own, at `/assistant/skill.md`), hooks that tell the card where Claude has got to, a **Second look** helper, and two everyday skills:
 
 - **Put this in Koati.** Paste a Slack thread, an email or call notes, and each ask goes in your Inbox in the words it was said, for you to sort. It never makes a card.
-- **Weekly recap.** What shipped on a board, what is blocked and what needs a decision, as a draft you can send. Its steps are word for word Koati's own.
+- **Weekly recap.** What shipped on a board, what is waiting and on whom, and what needs a decision, as a draft you can send.
 
 ## The finish line
 
@@ -69,7 +69,7 @@ The repository itself is also an [Agent Plugin](https://agent-plugins.org), the 
 
 It also holds `skills/set-up-koati/`, which checks the sign-in, then asks when to pick up cards and which tools to connect. OpenAI's plugin docs say ChatGPT opens it when somebody presses Set up after installing (`onboardingSkill` in `plugin.json`); that starts once a version that carries it is listed. In the other apps, ask to "set up Koati".
 
-`skills/put-this-in-koati/` and `skills/weekly-recap/` are the same files as in `plugins/koati/skills/`. Change both copies together.
+`skills/put-this-in-koati/` and `skills/weekly-recap/` are the same files as in `plugins/koati/skills/`. Change both copies together. The recap is a copy of `resources/assistant/skills/weekly-recap/` in Koati's own repository, so change it there first.
 
 `plugin.json` also holds Koati's listing in ChatGPT (`extensions.com.openai`: the words, links and icon), and `mcp.json` how ChatGPT signs in. To put a new version there, raise `version` in `plugin.json`, change `release_notes`, run `bash scripts/build-openai-zip.sh`, and upload the ZIP on Koati's page at platform.openai.com/plugins.
 

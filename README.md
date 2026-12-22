@@ -11,7 +11,10 @@ In Claude Code:
 
 Then sign in to Koati when Claude asks. Ask it to "go through Koati", or run the routine on a schedule.
 
-Nothing here does anything Koati's connector doesn't already do. The plugin holds four things: the server's address, the routine (word for word the same as Koati's own, at `/assistant/skill.md`), hooks that tell the card where Claude has got to, and a **Second look** helper.
+Nothing here does anything Koati's connector doesn't already do. The plugin holds five things: the server's address, the routine (word for word the same as Koati's own, at `/assistant/skill.md`), hooks that tell the card where Claude has got to, a **Second look** helper, and two everyday skills:
+
+- **Put this in Koati.** Paste a Slack thread, an email or call notes, and each ask goes in your Inbox in the words it was said, for you to sort. It never makes a card.
+- **Weekly recap.** What shipped on a board, what is blocked and what needs a decision, as a draft you can send. Its steps are word for word Koati's own.
 
 ## The finish line
 
@@ -48,7 +51,7 @@ This repository is also a Gemini CLI extension (`gemini-extension.json`):
 gemini extensions install https://github.com/heyderekj/koati-assistant
 ```
 
-Then run `/mcp auth koati` and sign in. It brings the same server, the same routine (`skills/go-through-koati/`), the set-up skill (`skills/set-up-koati/`), a `/koati` command and `GEMINI.md`.
+Then run `/mcp auth koati` and sign in. It brings the same server, the same routine (`skills/go-through-koati/`), the set-up skill (`skills/set-up-koati/`), the two everyday skills, a `/koati` command and `GEMINI.md`.
 
 Its hooks (`hooks/hooks.json`, running `gemini/koati-hook.sh`) give a card the same **Working**, **Waiting** and **Stopped**. A command hook can't use the sign-in, so they need a hooks key: in Koati, open Settings → Your assistant → More ways to connect → Live progress on cards → Gemini CLI, press Make the install command, and run the one line it shows. It keeps the key in `~/.koati/hooks.env`, readable only by you. A `KOATI_KEY=…` in a `.env` beside the extension, or in your shell, still works. The key can only report what Gemini is doing on a card. Without it the hooks do nothing.
 
@@ -65,6 +68,8 @@ The Antigravity CLI reads Gemini's servers from `~/.gemini/config/mcp_config.jso
 The repository itself is also an [Agent Plugin](https://agent-plugins.org), the shared format from OpenAI, Microsoft, Amazon, Cursor and Vercel: `plugin.json`, `mcp.json` with Koati's address, and the routine in `skills/`. An assistant that takes Agent Plugins (at launch: ChatGPT, Codex, Cursor, GitHub Copilot, VS Code and Kiro) can add Koati from this repository's address, then sign in. It has no hooks, because the format has none, so the card hears what the assistant reports itself.
 
 It also holds `skills/set-up-koati/`, which checks the sign-in, then asks when to pick up cards and which tools to connect. OpenAI's plugin docs say ChatGPT opens it when somebody presses Set up after installing (`onboardingSkill` in `plugin.json`); that starts once a version that carries it is listed. In the other apps, ask to "set up Koati".
+
+`skills/put-this-in-koati/` and `skills/weekly-recap/` are the same files as in `plugins/koati/skills/`. Change both copies together.
 
 `plugin.json` also holds Koati's listing in ChatGPT (`extensions.com.openai`: the words, links and icon), and `mcp.json` how ChatGPT signs in. To put a new version there, raise `version` in `plugin.json`, change `release_notes`, run `bash scripts/build-openai-zip.sh`, and upload the ZIP on Koati's page at platform.openai.com/plugins.
 

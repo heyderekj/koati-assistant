@@ -6,9 +6,10 @@
 # Raise `version` in plugin.json first: OpenAI takes only one higher than the
 # last. Never add sign-in details for a reviewer; those go in the dashboard.
 set -euo pipefail
-cd "$(dirname "$0")/.."
 
-out="$(cd "${1:-.}" && pwd)"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$(cd "${1:-$root}" && pwd)"
+cd "$root"
 version="$(sed -n 's/^ *"version": "\([^"]*\)".*/\1/p' plugin.json | head -1)"
 file="$out/koati-openai-$version.zip"
 

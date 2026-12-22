@@ -34,7 +34,7 @@
                 "logo": "./assets/icon.png"
             },
             "publication": {
-                "release_notes": "Adds two skills: one sets Koati up right after installing, and one works through the cards your team left and hands each back for a person to check. The tools are unchanged by this package."
+                "release_notes": "Adds two skills: one sets Koati up right after installing, and one works through the cards your team left and hands each back for a person to check."
             }
         }
     }

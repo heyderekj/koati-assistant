@@ -66,6 +66,8 @@ The repository itself is also an [Agent Plugin](https://agent-plugins.org), the 
 
 It also holds `skills/set-up-koati/`, which checks the sign-in, then asks when to pick up cards and which tools to connect. OpenAI's plugin docs say ChatGPT opens it when somebody presses Set up after installing (`onboardingSkill` in `plugin.json`); that starts once a version that carries it is listed. In the other apps, ask to "set up Koati".
 
+`plugin.json` also holds Koati's listing in ChatGPT (`extensions.com.openai`: the words, links and icon), and `mcp.json` how ChatGPT signs in. To put a new version there, raise `version` in `plugin.json`, change `release_notes`, run `bash scripts/build-openai-zip.sh`, and upload the ZIP on Koati's page at platform.openai.com/plugins.
+
 It is built to the 1.0.0 schemas. It has not been installed in each of those apps yet.
 
 ## Codex and Grok Build

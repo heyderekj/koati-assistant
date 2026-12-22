@@ -1,6 +1,6 @@
 {
     "name": "koati",
-    "owner": { "name": "Koati", "email": "help@koatiapp.com" },
+    "owner": { "name": "Koati", "email": "help@gokoati.com" },
     "plugins": [
         {
             "name": "koati",

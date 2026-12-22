@@ -64,6 +64,8 @@ The Antigravity CLI reads Gemini's servers from `~/.gemini/config/mcp_config.jso
 
 The repository itself is also an [Agent Plugin](https://agent-plugins.org), the shared format from OpenAI, Microsoft, Amazon, Cursor and Vercel: `plugin.json`, `mcp.json` with Koati's address, and the routine in `skills/`. An assistant that takes Agent Plugins (at launch: ChatGPT, Codex, Cursor, GitHub Copilot, VS Code and Kiro) can add Koati from this repository's address, then sign in. It has no hooks, because the format has none, so the card hears what the assistant reports itself.
 
+In ChatGPT, pressing Set up after installing opens a chat with `skills/set-up-koati/`: it checks the sign-in, asks when to pick up cards and which tools to connect, and ends there. Anywhere else, ask to "set up Koati".
+
 It is built to the 1.0.0 schemas. It has not been installed in each of those apps yet.
 
 ## Codex and Grok Build

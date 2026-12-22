@@ -1,11 +1,12 @@
 {
     "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
     "name": "koati",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Pick up the cards your team leaves for you in Koati, with their briefs and the brand's rules, and hand the work back for a person to review.",
     "author": { "name": "Koati", "email": "help@koatiapp.com", "url": "https://gokoati.com" },
     "homepage": "https://gokoati.com/assistant",
     "repository": "https://github.com/heyderekj/koati-assistant",
     "license": "MIT",
-    "keywords": ["koati", "handoff", "review", "brand", "agency", "mcp"]
+    "keywords": ["koati", "handoff", "review", "brand", "agency", "mcp"],
+    "extensions": { "com.openai": { "onboardingSkill": "./skills/set-up-koati/SKILL.md" } }
 }

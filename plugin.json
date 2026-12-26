@@ -1,7 +1,7 @@
 {
     "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
     "name": "koati",
-    "version": "1.2.2",
+    "version": "1.2.3",
     "description": "Pick up the cards your team leaves for you in Koati, with their briefs and the brand's rules, and hand the work back for a person to review.",
     "author": { "name": "Koati", "email": "help@gokoati.com", "url": "https://gokoati.com" },
     "homepage": "https://gokoati.com/assistant",
@@ -35,7 +35,7 @@
                 "logo": "./assets/icon.png"
             },
             "publication": {
-                "release_notes": "Adds four skills: one sets Koati up right after installing, one works through the cards your team left and hands each back for a person to check, one puts asks from a message or call notes in your Koati Inbox, and one drafts a weekly recap of a board."
+                "release_notes": "Asked for one card, ChatGPT now goes straight to it, without stopping to save which apps it can work in. A chat that loses its place on a card can pick it up again."
             }
         }
     }

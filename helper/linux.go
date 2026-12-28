@@ -35,10 +35,14 @@ func installLinux(ctx context.Context, c *console.Console, program string) error
 	if _, err := process.EnsureSuccessful().Run(ctx, "systemctl", "--user", "daemon-reload"); err != nil {
 		return err
 	}
-	if _, err := process.EnsureSuccessful().Run(ctx, "systemctl", "--user", "enable", "--now", "koati-helper.service"); err != nil {
+	if _, err := process.EnsureSuccessful().Run(ctx, "systemctl", "--user", "enable", "koati-helper.service"); err != nil {
 		return err
 	}
-	c.Success("Koati's helper is running. It starts Claude when you leave Koati a card.")
+	// Restart, not start: a new install has a new program and a new key.
+	if _, err := process.EnsureSuccessful().Run(ctx, "systemctl", "--user", "restart", "koati-helper.service"); err != nil {
+		return err
+	}
+	c.Success("Koati's helper is running. It starts your assistant when you leave Koati a card.")
 	return nil
 }
 

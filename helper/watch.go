@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -19,46 +18,60 @@ import (
 // RunLimit is the longest one card's run may take before it's stopped.
 const RunLimit = 45 * time.Minute
 
-// A run that fails sooner than this may be a sign-in that ran out.
+// A run that fails sooner than this didn't get going: its sign-in may have run
+// out, or the session it went back to is gone.
 const quickFailure = 60 * time.Second
 
-// While signed out, look for a working sign-in this often, not every check.
-const signInEvery = 60 * time.Second
+// After a run that failed at once the helper starts nothing for this long, then
+// four times it, then nine: a plan that has run out isn't tried every few
+// seconds, whatever Koati says.
+const holdOff = 20 * time.Second
 
-// SignedOut is the line Koati shows while Claude Code needs signing in again.
-const SignedOut = "Sign in to Claude Code again."
+// An assistant that can't start is looked at again this often. One that can is
+// asked much less: each look opens a shell.
+const (
+	lookAgain  = 60 * time.Second
+	lookAtEase = 10 * time.Minute
+)
 
 // Check is what the helper tells Koati each time it looks.
 type Check struct {
-	Device    string    `json:"device"`
-	Version   string    `json:"version"`
-	Assistant string    `json:"assistant"`
-	State     string    `json:"state"`
-	Detail    string    `json:"detail,omitempty"`
-	Finished  *Finished `json:"finished,omitempty"`
+	Device  string `json:"device"`
+	Version string `json:"version"`
+	// Assistant and State are the one working, or else Claude's, for a Koati
+	// that knew only Claude.
+	Assistant  string    `json:"assistant"`
+	State      string    `json:"state"`
+	Detail     string    `json:"detail,omitempty"`
+	Assistants []Found   `json:"assistants"`
+	Finished   *Finished `json:"finished,omitempty"`
 }
 
 // Finished goes once, on the first check after a run ends.
 type Finished struct {
 	OK      bool `json:"ok"`
 	Seconds int  `json:"seconds"`
+	Card    int  `json:"card,omitempty"`
 }
 
-// Answer is what Koati says back.
+// Answer is what Koati says back: whether to start, which assistant, and the
+// card it's for, which is how its session is found again.
 type Answer struct {
-	Start  bool    `json:"start"`
-	Cards  int     `json:"cards"`
-	Prompt *string `json:"prompt"`
-	Every  int     `json:"every"`
+	Start     bool    `json:"start"`
+	Cards     int     `json:"cards"`
+	Assistant string  `json:"assistant"`
+	Card      int     `json:"card"`
+	Prompt    *string `json:"prompt"`
+	Every     int     `json:"every"`
 }
 
 // Watch is the long-running loop the background service runs: check in with
-// Koati, start Claude when Koati says so, one run at a time.
+// Koati, start the assistant a card was left for, one run at a time.
 type Watch struct{}
 
 func (*Watch) Name() string { return "watch" }
 func (*Watch) Description() string {
-	return "Check in with Koati and start Claude when a card is waiting"
+	return "Check in with Koati and start your assistant when a card is waiting"
 }
 func (*Watch) LongRunning() bool { return true }
 
@@ -79,47 +92,42 @@ func (*Watch) Run(ctx context.Context, c *console.Console) error {
 	}
 	say("helper %s watching %s", Version, settings.URL)
 
-	var running *process.Running
-	var started time.Time
+	seen := newWatched(settings)
+	var running *Run
 	var finished *Finished
+	// Runs that failed at once, in a row: each makes the next wait longer.
+	failures := 0
+	var notBefore time.Time
 	every := 5 * time.Second
-	signedIn := signedInToClaude(ctx)
-	lookedAt := time.Now()
 
 	for {
-		state, detail := "ready", ""
+		detail := ""
 		if running != nil {
 			select {
 			case <-running.Done():
-				result, waitErr := running.Wait()
-				ok := waitErr == nil && result != nil && result.Successful()
-				finished = &Finished{OK: ok, Seconds: int(time.Since(started).Seconds())}
-				say("claude finished: ok=%t after %ds", ok, finished.Seconds)
-				running = nil
-				if !ok && time.Since(started) < quickFailure {
-					signedIn, lookedAt = signedInToClaude(ctx), time.Now()
+				finished = running.over()
+				say("%s finished card #%d: ok=%t after %ds", running.with.Tool, running.card, finished.OK, finished.Seconds)
+				if !finished.OK && finished.Seconds < int(quickFailure.Seconds()) {
+					failures++
+					notBefore = time.Now().Add(min(time.Duration(failures*failures)*holdOff, time.Hour))
+					seen.again(running.with)
+				} else {
+					failures = 0
 				}
+				running = nil
 			default:
-				state = "working"
-				detail = "Claude is working, " + time.Since(started).Round(time.Minute).String()
+				detail = running.with.Tool + " is working, " + time.Since(running.started).Round(time.Minute).String()
 			}
-		}
-		if running == nil && !signedIn && time.Since(lookedAt) >= signInEvery {
-			signedIn, lookedAt = signedInToClaude(ctx), time.Now()
-			if signedIn {
-				say("claude is signed in again")
-			}
-		}
-		if running == nil && !hasClaude(ctx) {
-			state, detail = "missing", "Claude Code isn't installed on this computer, or isn't on its PATH"
-		} else if running == nil && !signedIn {
-			state, detail = "signed_out", SignedOut
 		}
 
-		answer, err := check(ctx, settings, Check{
-			Device: device, Version: Version, Assistant: "claude",
-			State: state, Detail: detail, Finished: finished,
-		})
+		// Nothing new starts during a run, so nobody needs looking at.
+		if running == nil {
+			for _, line := range seen.look(ctx) {
+				say("%s", line)
+			}
+		}
+
+		answer, err := check(ctx, settings, seen.check(device, running, detail, finished))
 		if err != nil {
 			say("check failed: %v", err)
 		} else {
@@ -127,14 +135,21 @@ func (*Watch) Run(ctx context.Context, c *console.Console) error {
 			if answer.Every > 0 {
 				every = time.Duration(answer.Every) * time.Second
 			}
-			if answer.Start && running == nil && state == "ready" && answer.Prompt != nil && *answer.Prompt != "" {
-				running, err = startClaude(ctx, *answer.Prompt, log)
-				if err != nil {
-					say("couldn't start claude: %v", err)
-					finished = &Finished{OK: false, Seconds: 0}
-				} else {
-					started = time.Now()
-					say("started claude for %d waiting", answer.Cards)
+			if answer.Start && running == nil && answer.Prompt != nil && *answer.Prompt != "" {
+				with, ok := seen.ready(answer.Assistant)
+				switch {
+				case !ok:
+				case time.Now().Before(notBefore):
+					say("not starting %s yet: the last %d runs failed at once", with.Tool, failures)
+				default:
+					run, err := with.run(ctx, settings, answer.Card, *answer.Prompt, log)
+					if err != nil {
+						say("couldn't start %s: %v", with.Tool, err)
+						finished = &Finished{OK: false, Card: answer.Card}
+						break
+					}
+					running = run
+					say("started %s on card #%d (carrying on: %t), %d waiting", with.Tool, run.card, run.resumed, answer.Cards)
 					// Say Working straight away rather than on the next tick.
 					continue
 				}
@@ -151,6 +166,76 @@ func (*Watch) Run(ctx context.Context, c *console.Console) error {
 		case <-time.After(every):
 		}
 	}
+}
+
+// watched is how each assistant on this computer was when last looked at.
+type watched struct {
+	settings Settings
+	states   map[string]string
+	at       map[string]time.Time
+}
+
+func newWatched(settings Settings) *watched {
+	return &watched{settings: settings, states: map[string]string{}, at: map[string]time.Time{}}
+}
+
+// look asks the ones due, and says what changed since.
+func (w *watched) look(ctx context.Context) []string {
+	var lines []string
+	for _, a := range Assistants {
+		wait := lookAgain
+		if w.states[a.Name] == Ready {
+			wait = lookAtEase
+		}
+		if at, ok := w.at[a.Name]; ok && time.Since(at) < wait {
+			continue
+		}
+		state := a.look(ctx, w.settings)
+		if state == "" {
+			// Couldn't tell: as it was, or not connected until it can.
+			if state = w.states[a.Name]; state == "" {
+				state = NotConnected
+			}
+		}
+		if state != w.states[a.Name] {
+			lines = append(lines, a.Tool+": "+state)
+		}
+		w.states[a.Name], w.at[a.Name] = state, time.Now()
+	}
+	return lines
+}
+
+// again has this one looked at on the next check, whatever it said before.
+func (w *watched) again(a Assistant) { delete(w.at, a.Name) }
+
+// ready is the assistant Koati named, if it can start. No name is Claude, from
+// a Koati that knew only that one.
+func (w *watched) ready(name string) (Assistant, bool) {
+	if name == "" {
+		name = "claude"
+	}
+	for _, a := range Assistants {
+		if a.Name == name {
+			return a, w.states[name] == Ready
+		}
+	}
+	return Assistant{}, false
+}
+
+func (w *watched) check(device string, running *Run, detail string, finished *Finished) Check {
+	said := Check{Device: device, Version: Version, Assistant: "claude", State: w.states["claude"], Detail: detail, Finished: finished}
+	switch {
+	case running != nil:
+		said.Assistant, said.State = running.with.Name, Working
+	case said.State == Missing:
+		said.Detail = "Claude Code isn't installed on this computer, or isn't on its PATH"
+	case said.State == SignedOut:
+		said.Detail = "Sign in to Claude Code again."
+	}
+	for _, a := range Assistants {
+		said.Assistants = append(said.Assistants, Found{Name: a.Name, State: w.states[a.Name]})
+	}
+	return said
 }
 
 // check posts one check to Koati. The key goes only in the header.
@@ -186,7 +271,7 @@ func deviceName(ctx context.Context) string {
 }
 
 // loginShell runs a script the way the person's own Terminal would, so the
-// PATH that finds `claude` is theirs.
+// PATH that finds their assistant is theirs.
 func loginShell() string {
 	if shell := os.Getenv("SHELL"); shell != "" {
 		return shell
@@ -194,47 +279,27 @@ func loginShell() string {
 	return "/bin/zsh"
 }
 
-// withPath puts the places Claude Code installs itself ahead of the login
+// withPath puts the places assistants install themselves ahead of the login
 // shell's PATH. A background service gets a login shell, which reads
 // .zprofile but not .zshrc, and Claude's own installer adds ~/.local/bin in
 // .zshrc: without this, launchd's helper said Claude was missing.
 func withPath(script string) string {
-	return `export PATH="$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin:$PATH"; ` + script
-}
-
-func hasClaude(ctx context.Context) bool {
-	result, err := process.Timeout(20*time.Second).Quietly().Run(ctx, loginShell(), "-l", "-c", withPath("command -v claude"))
-	if err != nil || result == nil {
-		return false
-	}
-	return result.Successful()
-}
-
-// signedInToClaude asks Claude Code itself: `claude auth status` fails when
-// no sign-in works, including one that ran out.
-func signedInToClaude(ctx context.Context) bool {
-	result, err := process.Timeout(90*time.Second).Quietly().Run(ctx, loginShell(), "-l", "-c", withPath("claude auth status >/dev/null 2>&1"))
-	return err == nil && result != nil && result.Successful()
-}
-
-// startClaude runs `claude -p` with Koati's prompt in ~/Koati. The prompt goes
-// through the environment, never the command line, so nothing needs quoting.
-func startClaude(ctx context.Context, prompt string, log io.Writer) (*process.Running, error) {
-	dir := WorkDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
-	}
-	return process.Timeout(RunLimit).
-		Dir(dir).
-		Env("KOATI_PROMPT", prompt).
-		Stdout(log).
-		Stderr(log).
-		Start(ctx, loginShell(), "-l", "-c", withPath(`exec claude -p "$KOATI_PROMPT" --permission-mode auto`))
+	// Theirs first, then where npm, bun, volta and nvm put a tool: a login shell
+	// often doesn't know those, since they're set up in .zshrc.
+	path := "$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin:$PATH:$HOME/.bun/bin:$HOME/.volta/bin:$HOME/.npm-global/bin"
+	home, _ := os.UserHomeDir()
+	node, _ := filepath.Glob(filepath.Join(home, ".nvm", "versions", "node", "*", "bin"))
+	return `export PATH="` + strings.Join(append([]string{path}, node...), ":") + `"; ` + script
 }
 
 func openLog() (*os.File, error) {
 	if err := os.MkdirAll(Home(), 0o700); err != nil {
 		return nil, err
 	}
-	return os.OpenFile(filepath.Join(Home(), "helper.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	path := filepath.Join(Home(), "helper.log")
+	// Each start keeps one older log at most.
+	if info, err := os.Stat(path); err == nil && info.Size() > 5<<20 {
+		_ = os.Rename(path, path+".old")
+	}
+	return os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 }

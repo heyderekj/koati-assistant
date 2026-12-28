@@ -45,7 +45,9 @@ type Assistant struct {
 // koatiInCodex adds Koati to this run whether or not it's in the person's own
 // settings, and lets Koati's tools run without asking: they gave the card, and
 // nobody is there to press Allow. Anything else goes to Codex's own reviewer.
-const koatiInCodex = `-c "mcp_servers.koati.url=$KOATI_MCP" -c 'mcp_servers.koati.default_tools_approval_mode="approve"'`
+// The run waits for Koati: on a busy Mac Codex otherwise starts without it, with
+// nothing to read the card by.
+const koatiInCodex = `-c "mcp_servers.koati.url=$KOATI_MCP" -c 'mcp_servers.koati.default_tools_approval_mode="approve"' -c mcp_servers.koati.required=true -c mcp_servers.koati.startup_timeout_sec=60`
 
 // Assistants, in the order they're told to Koati.
 var Assistants = []Assistant{

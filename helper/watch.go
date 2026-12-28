@@ -40,11 +40,13 @@ type Check struct {
 	Version string `json:"version"`
 	// Assistant and State are the one working, or else Claude's, for a Koati
 	// that knew only Claude.
-	Assistant  string    `json:"assistant"`
-	State      string    `json:"state"`
-	Detail     string    `json:"detail,omitempty"`
-	Assistants []Found   `json:"assistants"`
-	Finished   *Finished `json:"finished,omitempty"`
+	Assistant  string  `json:"assistant"`
+	State      string  `json:"state"`
+	Detail     string  `json:"detail,omitempty"`
+	Assistants []Found `json:"assistants"`
+	// Resting: a run failed at once, so nothing starts for a moment.
+	Resting  bool      `json:"resting,omitempty"`
+	Finished *Finished `json:"finished,omitempty"`
 }
 
 // Finished goes once, on the first check after a run ends.
@@ -52,6 +54,8 @@ type Finished struct {
 	OK      bool `json:"ok"`
 	Seconds int  `json:"seconds"`
 	Card    int  `json:"card,omitempty"`
+	// Why is what it said last, when it stopped at once.
+	Why string `json:"why,omitempty"`
 }
 
 // Answer is what Koati says back: whether to start, which assistant, and the
@@ -127,7 +131,7 @@ func (*Watch) Run(ctx context.Context, c *console.Console) error {
 			}
 		}
 
-		answer, err := check(ctx, settings, seen.check(device, running, detail, finished))
+		answer, err := check(ctx, settings, seen.check(device, running, detail, finished, time.Now().Before(notBefore)))
 		if err != nil {
 			say("check failed: %v", err)
 		} else {
@@ -145,7 +149,7 @@ func (*Watch) Run(ctx context.Context, c *console.Console) error {
 					run, err := with.run(ctx, settings, answer.Card, *answer.Prompt, log)
 					if err != nil {
 						say("couldn't start %s: %v", with.Tool, err)
-						finished = &Finished{OK: false, Card: answer.Card}
+						finished = &Finished{OK: false, Card: answer.Card, Why: err.Error()}
 						break
 					}
 					running = run
@@ -191,10 +195,16 @@ func (w *watched) look(ctx context.Context) []string {
 			continue
 		}
 		state := a.look(ctx, w.settings)
+		if state == "" && w.states[a.Name] == "" {
+			// Slow just after it starts: the second time is quicker.
+			state = a.look(ctx, w.settings)
+		}
 		if state == "" {
-			// Couldn't tell: as it was, or not connected until it can.
+			// Couldn't tell: as it was.
 			if state = w.states[a.Name]; state == "" {
-				state = NotConnected
+				if state = NotConnected; a.connected == nil {
+					state = SignedOut
+				}
 			}
 		}
 		if state != w.states[a.Name] {
@@ -222,8 +232,8 @@ func (w *watched) ready(name string) (Assistant, bool) {
 	return Assistant{}, false
 }
 
-func (w *watched) check(device string, running *Run, detail string, finished *Finished) Check {
-	said := Check{Device: device, Version: Version, Assistant: "claude", State: w.states["claude"], Detail: detail, Finished: finished}
+func (w *watched) check(device string, running *Run, detail string, finished *Finished, resting bool) Check {
+	said := Check{Device: device, Version: Version, Assistant: "claude", State: w.states["claude"], Detail: detail, Resting: resting, Finished: finished}
 	switch {
 	case running != nil:
 		said.Assistant, said.State = running.with.Name, Working

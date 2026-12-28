@@ -45,7 +45,9 @@ type Assistant struct {
 // koatiInCodex adds Koati to this run whether or not it's in the person's own
 // settings, and lets Koati's tools run without asking: they gave the card, and
 // nobody is there to press Allow. Anything else goes to Codex's own reviewer.
-const koatiInCodex = `-c "mcp_servers.koati.url=$KOATI_MCP" -c 'mcp_servers.koati.default_tools_approval_mode="approve"'`
+// The run waits for Koati: on a busy Mac Codex otherwise starts without it, with
+// nothing to read the card by.
+const koatiInCodex = `-c "mcp_servers.koati.url=$KOATI_MCP" -c 'mcp_servers.koati.default_tools_approval_mode="approve"' -c mcp_servers.koati.required=true -c mcp_servers.koati.startup_timeout_sec=60`
 
 // Assistants, in the order they're told to Koati.
 var Assistants = []Assistant{
@@ -91,14 +93,21 @@ type Found struct {
 // look asks the assistant itself, in the person's own shell. Nothing means it
 // couldn't tell this time, so what it was before stands.
 func (a Assistant) look(ctx context.Context, settings Settings) string {
-	switch {
-	case !quietly(ctx, settings, "command -v "+a.program):
-		return Missing
-	case !quietly(ctx, settings, a.signedIn):
-		return SignedOut
-	case a.knows != "" && !quietly(ctx, settings, a.knows):
-		return Outdated
-	case a.connected != nil:
+	for _, ask := range []struct{ script, no string }{
+		{"command -v " + a.program, Missing},
+		{a.signedIn, SignedOut},
+		{a.knows, Outdated},
+	} {
+		if ask.script == "" {
+			continue
+		}
+		if yes, sure := quietly(ctx, settings, ask.script); !sure {
+			return ""
+		} else if !yes {
+			return ask.no
+		}
+	}
+	if a.connected != nil {
 		return a.connected(ctx, settings)
 	}
 	return Ready
@@ -106,7 +115,7 @@ func (a Assistant) look(ctx context.Context, settings Settings) string {
 
 // lookLimit keeps a look short: Koati thinks a helper it hasn't heard from in a
 // minute is asleep.
-const lookLimit = 15 * time.Second
+var lookLimit = 15 * time.Second
 
 // codexToKoati asks Codex whether it's signed in to this Koati.
 func codexToKoati(ctx context.Context, settings Settings) string {
@@ -142,12 +151,15 @@ func codexToKoati(ctx context.Context, settings Settings) string {
 	return NotConnected
 }
 
-// quietly says whether a script worked.
-func quietly(ctx context.Context, settings Settings, script string) bool {
+// quietly says whether a script worked, and whether it got to answer: just after
+// the computer wakes, a slow one isn't a no.
+func quietly(ctx context.Context, settings Settings, script string) (yes, sure bool) {
+	asked := time.Now()
 	result, err := process.Timeout(lookLimit).Quietly().
 		Env("KOATI_MCP", settings.MCP()).
 		Run(ctx, loginShell(), "-l", "-c", withPath(script))
-	return err == nil && result != nil && result.Successful()
+	yes = err == nil && result != nil && result.Successful()
+	return yes, yes || time.Since(asked) < lookLimit
 }
 
 // Run is one assistant at work on one card.
@@ -198,10 +210,48 @@ func (a Assistant) run(ctx context.Context, settings Settings, card int, prompt 
 func (r *Run) over() *Finished {
 	result, err := r.Wait()
 	done := &Finished{OK: err == nil && result != nil && result.Successful(), Seconds: int(time.Since(r.started).Seconds()), Card: r.card}
-	if !done.OK && (r.said.has(r.with.gone) || !r.resumed && !r.with.namesItself && time.Since(r.started) < quickFailure) {
+	if !done.OK && (r.said.has(r.with.gone) || !r.resumed && time.Since(r.started) < quickFailure) {
 		keepSession(r.with, r.card, "")
 	}
+	if !done.OK && time.Since(r.started) < quickFailure {
+		done.Why = r.said.why()
+	}
 	return done
+}
+
+// why is the last thing it said, in words a person can read: what's wrong when
+// a run stops at once, such as a model the plan doesn't have.
+func (l *listener) why() string {
+	lines := strings.Split(string(append(append([]byte(nil), l.tail...), l.line...)), "\n")
+	last, sure := "", ""
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		event := l.events && strings.HasPrefix(line, "{")
+		if event {
+			var said struct {
+				Message string `json:"message"`
+				Error   struct {
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			_ = json.Unmarshal([]byte(line), &said)
+			line = said.Error.Message + said.Message
+		}
+		if line == "" {
+			continue
+		}
+		if last = line; event {
+			// An event says it for sure. A plain line can be its log.
+			sure = line
+		}
+	}
+	if sure != "" {
+		last = sure
+	}
+	if words := []rune(last); len(words) > 200 {
+		last = string(words[:200]) + "…"
+	}
+	return last
 }
 
 // listener writes a run down, and picks out what the helper needs from it.

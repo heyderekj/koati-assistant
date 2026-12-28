@@ -128,8 +128,8 @@ func TestAFailedRunKeepsItsPlaceUnlessItsSessionIsGone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if done := run.over(); done.OK || session(a, 9) != try.kept {
-			t.Errorf("%q: ok=%t, kept %q", try.says, done.OK, session(a, 9))
+		if done := run.over(); done.OK || session(a, 9) != try.kept || done.Why != try.says {
+			t.Errorf("%q: ok=%t, kept %q, why %q", try.says, done.OK, session(a, 9), done.Why)
 		}
 	}
 }
@@ -150,5 +150,48 @@ func TestAnAssistantThatIsntThereIsSaidPlainly(t *testing.T) {
 	a = Assistant{program: "sh", signedIn: "true", connected: func(context.Context, Settings) string { return NotConnected }}
 	if got := a.look(ctx, Settings{}); got != NotConnected {
 		t.Errorf("not connected, got %s", got)
+	}
+}
+
+// A session keeps the settings it began with, so one that never worked is no place to go back to.
+func TestASessionThatNeverGotGoingIsForgotten(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("KOATI_HELPER_HOME", home)
+	t.Setenv("KOATI_HELPER_WORKDIR", home)
+	ctx := laraveltest.New(t, options()).Context()
+	a := Assistant{Name: "chatgpt", start: `echo '{"type":"thread.started","thread_id":"0199"}'; exit 1; :`, namesItself: true}
+	run, err := a.run(ctx, Settings{}, 9, "hi", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.over(); session(a, 9) != "" {
+		t.Errorf("kept %q", session(a, 9))
+	}
+}
+
+func TestWhatStoppedARunIsReadFromItsEvents(t *testing.T) {
+	said := &listener{to: io.Discard, events: true, heard: func(string) {}}
+	_, _ = said.Write([]byte(`{"type":"thread.started","thread_id":"0199"}
+{"type":"item.completed","item":{"text":"a client said this"}}
+{"type":"turn.failed","error":{"message":"That model is not supported."}}
+WARN a line of its log
+`))
+	if got := said.why(); got != "That model is not supported." {
+		t.Errorf("why: %q", got)
+	}
+}
+
+func TestASlowAnswerIsntANo(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SHELL", "/bin/sh")
+	limit := lookLimit
+	lookLimit = 300 * time.Millisecond
+	defer func() { lookLimit = limit }()
+	ctx := laraveltest.New(t, options()).Context()
+	if got := (Assistant{program: "sh", signedIn: "sleep 2"}).look(ctx, Settings{}); got != "" {
+		t.Errorf("couldn't tell, got %q", got)
 	}
 }

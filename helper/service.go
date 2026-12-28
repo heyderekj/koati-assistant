@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"go.laravel.com/console"
 	"go.laravel.com/process"
@@ -33,6 +34,17 @@ func (*Install) Run(ctx context.Context, c *console.Console) error {
 	if _, err := Load(); err != nil {
 		return err
 	}
+	if err := installService(ctx, c); err != nil {
+		return err
+	}
+	// A server has no browser to say yes in: `connect` is there for later.
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	return connectAll(ctx, c)
+}
+
+func installService(ctx context.Context, c *console.Console) error {
 	program, err := os.Executable()
 	if err != nil {
 		return err
@@ -60,7 +72,7 @@ func (*Install) Run(ctx context.Context, c *console.Console) error {
 			_, _ = process.Quietly().Run(ctx, launcherPath(), "settings")
 			return nil
 		}
-		c.Success("Koati's helper is running. It starts Claude when you leave Koati a card.")
+		c.Success("Koati's helper is running. It starts your assistant when you leave Koati a card.")
 		return nil
 	} else {
 		c.Warn("The Mac didn't take Koati as a login item (" + err.Error() + "), so the helper runs from a launchd file instead.")
@@ -77,7 +89,7 @@ func (*Install) Run(ctx context.Context, c *console.Console) error {
 	if _, err := process.EnsureSuccessful().Run(ctx, "launchctl", "bootstrap", domain(), plistPath()); err != nil {
 		return err
 	}
-	c.Success("Koati's helper is running. It starts Claude when you leave Koati a card.")
+	c.Success("Koati's helper is running. It starts your assistant when you leave Koati a card.")
 	return nil
 }
 
@@ -134,22 +146,68 @@ func (*Status) Run(ctx context.Context, c *console.Console) error {
 
 // statusRest is the part of status that's the same on a Mac and Linux.
 func statusRest(ctx context.Context, c *console.Console) error {
-	if !hasClaude(ctx) {
-		c.Warn("Claude Code isn't on this computer's PATH.")
-	} else {
-		c.Info("Claude Code found.")
-		if !signedInToClaude(ctx) {
-			c.Warn(SignedOut + " Run `claude auth login` in a terminal.")
-		}
-	}
-
 	settings, err := Load()
 	if err != nil {
 		c.Warn(err.Error())
 		return nil
 	}
+	for _, a := range Assistants {
+		switch a.look(ctx, settings) {
+		case Ready:
+			c.Success(a.Tool + " is ready.")
+		case Missing:
+			c.Info(a.Tool + " isn't on this computer's PATH.")
+		case SignedOut:
+			c.Warn(a.Tool + " is signed out. Run `" + a.SignIn + "` in a terminal.")
+		case Outdated:
+			c.Warn(a.Tool + " is too old for Koati to start. Update it, then try again.")
+		case "":
+			c.Warn("Couldn't tell whether " + a.Tool + " reaches Koati. Is this computer online?")
+		case NotConnected:
+			c.Warn(a.Tool + " isn't connected to Koati. Run `koati-helper connect` in a terminal.")
+		}
+	}
 	// No check from here: a check is what claims a card, and status must never start one.
 	c.Info("Set up for " + settings.URL + ". The log is " + filepath.Join(Home(), "helper.log") + ".")
+	return nil
+}
+
+// Connect signs an assistant on this computer in to Koati, where that takes a
+// step of its own.
+type Connect struct{}
+
+func (*Connect) Name() string { return "connect" }
+func (*Connect) Description() string {
+	return "Connect ChatGPT's Codex on this computer to Koati"
+}
+
+func (*Connect) Run(ctx context.Context, c *console.Console) error { return connectAll(ctx, c) }
+
+// connectAll adds Koati to each assistant that hasn't got it, and opens the
+// browser for the person to say yes. Adding a server to Codex signs in to it
+// too, so only one already there is signed in to by itself. Adding it to Codex's settings puts it in
+// ChatGPT's app too: they share them. A no, or no Codex, leaves the rest on.
+func connectAll(ctx context.Context, c *console.Console) error {
+	settings, err := Load()
+	if err != nil {
+		return err
+	}
+	for _, a := range Assistants {
+		if a.connected == nil || a.look(ctx, settings) != NotConnected {
+			continue
+		}
+		c.Info("Koati opens in your browser, to connect ChatGPT on this computer. Say yes there.")
+		result, err := process.Timeout(5*time.Minute).
+			Env("KOATI_MCP", settings.MCP()).
+			Stdout(os.Stdout).
+			Stderr(os.Stderr).
+			Run(ctx, loginShell(), "-l", "-c", withPath(`sh -c 'if codex mcp get koati >/dev/null 2>&1; then codex -c "mcp_servers.koati.url=$KOATI_MCP" mcp login koati; else codex mcp add koati --url "$KOATI_MCP"; fi' </dev/null`))
+		if err != nil || result == nil || !result.Successful() {
+			c.Warn(a.Tool + " isn't connected to Koati yet. Run `koati-helper connect` to try again.")
+			continue
+		}
+		c.Success(a.Tool + " is connected to Koati.")
+	}
 	return nil
 }
 

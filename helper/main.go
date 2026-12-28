@@ -1,7 +1,7 @@
 // Koati's helper: a small program on the person's own computer that starts
-// their own Claude Code when they leave Koati a card, the way T3 Code drives
+// their own Claude Code or Codex when they leave Koati a card, the way T3 Code drives
 // the agents a person already has. It holds no steps of its own: Koati says
-// when to start and what to tell Claude, and the helper only runs it and says
+// which one to start and what to tell it, and the helper only runs it and says
 // how it went.
 //
 // Built on Laravel Go for its console, HTTP client and process runner. No web
@@ -29,7 +29,12 @@ func main() {
 			}
 		}
 	}
-	laravel.Run(laravel.Options{
+	laravel.Run(options())
+}
+
+// options is the whole program, for main and for its tests.
+func options() laravel.Options {
+	return laravel.Options{
 		// Its own settings, never a .env: run from inside a Laravel project,
 		// Laravel Go would read that project's .env and ask for its database.
 		Env: config.NewEnv(map[string]string{
@@ -41,8 +46,9 @@ func main() {
 		Commands: []laravel.Command{
 			&Watch{},
 			&Install{},
+			&Connect{},
 			&Uninstall{},
 			&Status{},
 		},
-	})
+	}
 }

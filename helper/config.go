@@ -17,7 +17,7 @@ func Home() string {
 	return filepath.Join(home, ".koati")
 }
 
-// WorkDir is where Claude runs: ~/Koati, made on first use.
+// WorkDir is where an assistant runs: ~/Koati, made on first use.
 func WorkDir() string {
 	if dir := os.Getenv("KOATI_HELPER_WORKDIR"); dir != "" {
 		return dir
@@ -30,6 +30,11 @@ func WorkDir() string {
 type Settings struct {
 	Key string
 	URL string
+}
+
+// MCP is Koati's address for an assistant, on the same Koati the helper asks.
+func (s Settings) MCP() string {
+	return strings.TrimSuffix(s.URL, "/api/helper/check") + "/mcp/koati"
 }
 
 // Load reads ~/.koati/helper.env. The key is never printed.
